@@ -38,7 +38,7 @@ int constexpr kMaxFlowTileZoom = 16;
 int constexpr kMaxFlowTilesPerPoll = 16;
 
 // A flow tile fetched within this time is reused instead of being requested again (each request is billed).
-auto constexpr kTileCacheTtl = kUpdateInterval;
+auto constexpr kTileCacheTtl = minutes(2);
 size_t constexpr kMaxCachedTiles = 64;
 
 // Pause after a viewport-triggered wakeup so that a continuous pan coalesces into a single poll.
