@@ -40,6 +40,7 @@ class RouteMatchingInfo;
 namespace routing
 {
 class FollowingInfo;
+class Route;
 
 /**
  * @brief This class is responsible for the route built in the program.
@@ -65,7 +66,13 @@ public:
   void BuildRoute(Checkpoints const & checkpoints, uint32_t timeoutSec);
   void RebuildRoute(m2::PointD const & startPoint, ReadyCallback const & readyCallback,
                     NeedMoreMapsCallback const & needMoreMapsCallback, RemoveRouteCallback const & removeRouteCallback,
-                    uint32_t timeoutSec, SessionState routeRebuildingState, bool adjustToPrevRoute);
+                    uint32_t timeoutSec, SessionState routeRebuildingState, bool adjustToPrevRoute,
+                    bool setRebuildingState = true);
+
+  bool IsProcessingTrafficRouteUpdateResult() const;
+  bool HasSuggestedTrafficRoute() const;
+  std::shared_ptr<Route> AcceptSuggestedTrafficRoute();
+  void DeclineSuggestedTrafficRoute();
 
   m2::PointD GetStartPoint() const;
   m2::PointD GetEndPoint() const;
@@ -326,6 +333,11 @@ private:
   ReadyCallback m_rebuildReadyCallback;
   NeedMoreMapsCallback m_needMoreMapsCallback;
   RemoveRouteCallback m_removeRouteCallback;
+  std::shared_ptr<Route> m_suggestedTrafficRoute;
+  size_t m_trafficRouteUpdateStartSegmentIndex = 0;
+  bool m_isTrafficRouteUpdate = false;
+  bool m_isProcessingTrafficRouteUpdateResult = false;
+  bool m_trafficRouteSuggestionDeclined = false;
   ProgressCallback m_progressCallback;
   CheckpointCallback m_checkpointCallback;
   ChangeSessionStateCallback m_changeSessionStateCallback;

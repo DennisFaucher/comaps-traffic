@@ -38,6 +38,27 @@ double constexpr kRunawayDistanceSensitivityMeters = 0.01;
 double constexpr kCompletionPercentAccuracy = 5;
 
 double constexpr kMinimumETASec = 60.0;
+
+bool HasSameRemainingRoute(routing::Route const & currentRoute, routing::Route const & suggestedRoute,
+                           size_t currentStartSegmentIndex)
+{
+  auto const & currentSegments = currentRoute.GetRouteSegments();
+  auto const & suggestedSegments = suggestedRoute.GetRouteSegments();
+  if (currentStartSegmentIndex >= currentSegments.size())
+    return false;
+
+  size_t const currentRemainingCount = currentSegments.size() - currentStartSegmentIndex;
+  if (currentRemainingCount != suggestedSegments.size())
+    return false;
+
+  for (size_t i = 0; i < currentRemainingCount; ++i)
+  {
+    if (currentSegments[currentStartSegmentIndex + i].GetSegment() != suggestedSegments[i].GetSegment())
+      return false;
+  }
+
+  return true;
+}
 }  // namespace
 
 namespace routing
@@ -78,6 +99,10 @@ void RoutingSession::BuildRoute(Checkpoints const & checkpoints, uint32_t timeou
 {
   CHECK_THREAD_CHECKER(m_threadChecker, ());
   CHECK(m_router, ());
+  m_suggestedTrafficRoute.reset();
+  m_isTrafficRouteUpdate = false;
+  m_isProcessingTrafficRouteUpdateResult = false;
+  m_trafficRouteSuggestionDeclined = false;
   m_checkpoints = checkpoints;
   m_router->ClearState();
 
@@ -92,11 +117,16 @@ void RoutingSession::BuildRoute(Checkpoints const & checkpoints, uint32_t timeou
 void RoutingSession::RebuildRoute(m2::PointD const & startPoint, ReadyCallback const & readyCallback,
                                   NeedMoreMapsCallback const & needMoreMapsCallback,
                                   RemoveRouteCallback const & removeRouteCallback, uint32_t timeoutSec,
-                                  SessionState routeRebuildingState, bool adjustToPrevRoute)
+                                  SessionState routeRebuildingState, bool adjustToPrevRoute, bool setRebuildingState)
 {
   CHECK_THREAD_CHECKER(m_threadChecker, ());
   CHECK(m_router, ());
-  SetState(routeRebuildingState);
+  if (setRebuildingState)
+  {
+    m_isTrafficRouteUpdate = false;
+    m_suggestedTrafficRoute.reset();
+    SetState(routeRebuildingState);
+  }
 
   ++m_routingRebuildCount;
   auto const & direction =
@@ -125,6 +155,28 @@ m2::PointD RoutingSession::GetEndPoint() const
 void RoutingSession::DoReadyCallback::operator()(std::shared_ptr<Route> const & route, RouterResultCode e)
 {
   ASSERT(m_rs.m_route, ());
+  if (m_rs.m_isTrafficRouteUpdate)
+  {
+    m_rs.m_isTrafficRouteUpdate = false;
+    m_rs.m_isProcessingTrafficRouteUpdateResult = true;
+    if (e == RouterResultCode::NoError && m_rs.m_route->IsValid())
+    {
+      if (HasSameRemainingRoute(*m_rs.m_route, *route, m_rs.m_trafficRouteUpdateStartSegmentIndex))
+      {
+        m_rs.AssignRoute(route, e);
+        m_callback(*m_rs.m_route, e);
+        return;
+      }
+
+      if (!m_rs.m_trafficRouteSuggestionDeclined)
+        m_rs.m_suggestedTrafficRoute = route;
+    }
+
+    m_callback(*m_rs.m_route, e);
+    m_rs.m_isProcessingTrafficRouteUpdateResult = false;
+    return;
+  }
+
   m_rs.AssignRoute(route, e);
   m_callback(*m_rs.m_route, e);
 }
@@ -132,6 +184,11 @@ void RoutingSession::DoReadyCallback::operator()(std::shared_ptr<Route> const & 
 void RoutingSession::RemoveRoute()
 {
   CHECK_THREAD_CHECKER(m_threadChecker, ());
+
+  m_suggestedTrafficRoute.reset();
+  m_isTrafficRouteUpdate = false;
+  m_isProcessingTrafficRouteUpdateResult = false;
+  m_trafficRouteSuggestionDeclined = false;
 
   m_lastDistance = 0.0;
   m_moveAwayCounter = 0;
@@ -146,6 +203,19 @@ void RoutingSession::RemoveRoute()
 void RoutingSession::RebuildRouteOnTrafficUpdate()
 {
   CHECK_THREAD_CHECKER(m_threadChecker, ());
+  bool const suggestTrafficRoute = m_isFollowing && m_state == SessionState::OnRoute;
+  if (suggestTrafficRoute &&
+      (m_suggestedTrafficRoute || m_isTrafficRouteUpdate || m_trafficRouteSuggestionDeclined))
+    return;
+
+  if (suggestTrafficRoute)
+  {
+    auto const currentIter = m_route->GetFollowedPolyline().GetCurrentIter();
+    if (!currentIter.IsValid())
+      return;
+    m_trafficRouteUpdateStartSegmentIndex = currentIter.m_ind;
+  }
+
   m2::PointD startPoint;
 
   {
@@ -170,9 +240,43 @@ void RoutingSession::RebuildRouteOnTrafficUpdate()
     m_router->ClearState();
   }
 
+  m_isTrafficRouteUpdate = suggestTrafficRoute;
   RebuildRoute(startPoint, m_rebuildReadyCallback, nullptr /* needMoreMapsCallback */,
                nullptr /* removeRouteCallback */, RouterDelegate::kNoTimeout, SessionState::RouteRebuilding,
-               false /* adjustToPrevRoute */);
+               false /* adjustToPrevRoute */, !suggestTrafficRoute /* setRebuildingState */);
+}
+
+bool RoutingSession::IsProcessingTrafficRouteUpdateResult() const
+{
+  CHECK_THREAD_CHECKER(m_threadChecker, ());
+  return m_isProcessingTrafficRouteUpdateResult;
+}
+
+bool RoutingSession::HasSuggestedTrafficRoute() const
+{
+  CHECK_THREAD_CHECKER(m_threadChecker, ());
+  return m_suggestedTrafficRoute != nullptr;
+}
+
+std::shared_ptr<Route> RoutingSession::AcceptSuggestedTrafficRoute()
+{
+  CHECK_THREAD_CHECKER(m_threadChecker, ());
+  if (!m_suggestedTrafficRoute)
+    return nullptr;
+
+  auto route = std::move(m_suggestedTrafficRoute);
+  AssignRoute(route, RouterResultCode::NoError);
+  return route;
+}
+
+void RoutingSession::DeclineSuggestedTrafficRoute()
+{
+  CHECK_THREAD_CHECKER(m_threadChecker, ());
+  if (m_suggestedTrafficRoute)
+  {
+    m_suggestedTrafficRoute.reset();
+    m_trafficRouteSuggestionDeclined = true;
+  }
 }
 
 bool RoutingSession::IsActive() const

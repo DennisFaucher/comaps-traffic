@@ -208,6 +208,10 @@ public class Framework
 
   public static native void nativeFollowRoute();
 
+  public static native void nativeAcceptSuggestedTrafficRoute();
+
+  public static native void nativeDeclineSuggestedTrafficRoute();
+
   public static native void nativeDisableFollowing();
 
   @Nullable

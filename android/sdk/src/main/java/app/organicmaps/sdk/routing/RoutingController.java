@@ -55,6 +55,7 @@ public class RoutingController
     default void onResetToPlanningState() {}
     default void onBuiltRoute() {}
     default void onDrivingOptionsWarning() {}
+    default void onTrafficRouteAvailable() {}
 
     default void onCommonBuildError(int lastResultCode, @NonNull String[] lastMissingMaps) {}
     default void onDrivingOptionsBuildError() {}
@@ -84,6 +85,7 @@ public class RoutingController
 
   private boolean mHasContainerSavedState;
   private boolean mContainsCachedResult;
+  private boolean mHasSuggestedTrafficRoute;
   private int mLastResultCode;
   private String[] mLastMissingMaps;
   @Nullable
@@ -104,6 +106,15 @@ public class RoutingController
 
   @SuppressWarnings("FieldCanBeLocal")
   private final RoutingListener mRoutingListener = new RoutingListener() {
+    @MainThread
+    @Override
+    public void onTrafficRouteAvailable()
+    {
+      mHasSuggestedTrafficRoute = true;
+      if (mContainer != null)
+        mContainer.onTrafficRouteAvailable();
+    }
+
     @MainThread
     @Override
     public void onRoutingEvent(final int resultCode, @Nullable final String[] missingMaps)
@@ -300,6 +311,26 @@ public class RoutingController
   {
     mContainer = container;
     mContainer.onTurnPreviewChanged(mIsPreviewingTurn, mPreviewedTurnSegmentIndex);
+    if (mHasSuggestedTrafficRoute)
+      mContainer.onTrafficRouteAvailable();
+  }
+
+  public void acceptSuggestedTrafficRoute()
+  {
+    if (!mHasSuggestedTrafficRoute)
+      return;
+
+    mHasSuggestedTrafficRoute = false;
+    Framework.nativeAcceptSuggestedTrafficRoute();
+  }
+
+  public void declineSuggestedTrafficRoute()
+  {
+    if (!mHasSuggestedTrafficRoute)
+      return;
+
+    mHasSuggestedTrafficRoute = false;
+    Framework.nativeDeclineSuggestedTrafficRoute();
   }
 
   public boolean isPreviewingTurn()
@@ -349,6 +380,9 @@ public class RoutingController
 
   private void build()
   {
+    if (mHasSuggestedTrafficRoute)
+      declineSuggestedTrafficRoute();
+
     Framework.nativeRemoveRoute();
     mCachedRoutingInfo = null;
     mCachedRoutePlan = null;
@@ -520,6 +554,7 @@ public class RoutingController
   {
     Logger.d(TAG, "cancelInternal");
 
+    mHasSuggestedTrafficRoute = false;
     mWaitingPoiPickType = null;
 
     setBuildState(BuildState.NONE);

@@ -14,6 +14,11 @@ public interface RoutingListener
   @Keep
   @SuppressWarnings("unused")
   @MainThread
+  default void onTrafficRouteAvailable() {}
+
+  @Keep
+  @SuppressWarnings("unused")
+  @MainThread
   default void onTurnPreviewChanged(boolean isPreviewing, int segmentIndex)
   {}
 }

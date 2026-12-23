@@ -535,6 +535,24 @@ void RoutingManager::OnBuildRouteReady(Route const & route, RouterResultCode cod
 
 void RoutingManager::OnRebuildRouteReady(Route const & route, RouterResultCode code)
 {
+  if (m_routingSession.IsProcessingTrafficRouteUpdateResult())
+  {
+    if (!m_routingSession.HasSuggestedTrafficRoute())
+      return;
+
+    if (m_trafficRouteSuggestionCallback != nullptr)
+    {
+      m_trafficRouteSuggestionCallback();
+      return;
+    }
+
+    auto suggestedRoute = m_routingSession.AcceptSuggestedTrafficRoute();
+    if (!suggestedRoute)
+      return;
+    OnRebuildRouteReady(*suggestedRoute, RouterResultCode::NoError);
+    return;
+  }
+
   HidePreviewSegments();
 
   if (code != RouterResultCode::NoError)
@@ -1318,6 +1336,20 @@ void RoutingManager::BuildRoute(uint32_t timeoutSec)
     points.push_back(point.m_position);
 
   m_routingSession.BuildRoute(Checkpoints(std::move(points)), timeoutSec);
+}
+
+void RoutingManager::AcceptSuggestedTrafficRoute()
+{
+  CHECK_THREAD_CHECKER(m_threadChecker, ("AcceptSuggestedTrafficRoute"));
+  auto route = m_routingSession.AcceptSuggestedTrafficRoute();
+  if (route)
+    OnRebuildRouteReady(*route, RouterResultCode::NoError);
+}
+
+void RoutingManager::DeclineSuggestedTrafficRoute()
+{
+  CHECK_THREAD_CHECKER(m_threadChecker, ("DeclineSuggestedTrafficRoute"));
+  m_routingSession.DeclineSuggestedTrafficRoute();
 }
 
 void RoutingManager::SetUserCurrentPosition(m2::PointD const & position)

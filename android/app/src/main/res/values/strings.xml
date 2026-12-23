@@ -644,6 +644,11 @@
     <string name="traffic_update_app">Please update CoMaps</string>
     <!-- "traffic" as in "road congestion" -->
     <string name="traffic_data_unavailable">Traffic data is not available</string>
+    <string name="traffic_route_suggestion_title">Alternative route available</string>
+    <string name="traffic_route_suggestion_message">Traffic conditions have changed. Would you like to take the suggested route?</string>
+    <string name="traffic_route_take_new">Take new route</string>
+    <string name="traffic_route_keep_current">Keep current route</string>
+    <string name="traffic_route_review_on_phone">A traffic-based route is available. Review it on your phone.</string>
     <string name="traffic_tomtom_api_key_title">TomTom API key required</string>
     <string name="traffic_tomtom_api_key_message">Live traffic is provided by TomTom. Enter your free TomTom API key to enable it. It is stored only on this device.</string>
     <string name="traffic_tomtom_api_key_hint">TomTom API key</string>

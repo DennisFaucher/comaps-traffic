@@ -910,6 +910,15 @@ void CallRoutingListener(shared_ptr<jobject> listener, int errorCode, storage::C
                       jni::TScopedLocalObjectArrayRef(env, jni::ToJavaStringArray(env, absentMaps)).get());
 }
 
+void CallTrafficRouteSuggestionListener(shared_ptr<jobject> listener)
+{
+  JNIEnv * env = jni::GetEnv();
+  jmethodID const method = jni::GetMethodID(env, *listener, "onTrafficRouteAvailable", "()V");
+  ASSERT(method, ());
+
+  env->CallVoidMethod(*listener, method);
+}
+
 void CallTurnPreviewChangedListener(shared_ptr<jobject> listener, bool isPreviewing, uint32_t segmentIndex)
 {
   JNIEnv * env = jni::GetEnv();
@@ -1349,6 +1358,16 @@ JNIEXPORT void JNICALL Java_app_organicmaps_sdk_Framework_nativeFollowRoute(JNIE
   frm()->GetRoutingManager().FollowRoute();
 }
 
+JNIEXPORT void JNICALL Java_app_organicmaps_sdk_Framework_nativeAcceptSuggestedTrafficRoute(JNIEnv *, jclass)
+{
+  frm()->GetRoutingManager().AcceptSuggestedTrafficRoute();
+}
+
+JNIEXPORT void JNICALL Java_app_organicmaps_sdk_Framework_nativeDeclineSuggestedTrafficRoute(JNIEnv *, jclass)
+{
+  frm()->GetRoutingManager().DeclineSuggestedTrafficRoute();
+}
+
 JNIEXPORT void JNICALL Java_app_organicmaps_sdk_Framework_nativeDisableFollowing(JNIEnv * env, jclass)
 {
   frm()->GetRoutingManager().DisableFollowMode();
@@ -1540,6 +1559,7 @@ JNIEXPORT void JNICALL Java_app_organicmaps_sdk_Framework_nativeSetRoutingListen
   auto & rm = frm()->GetRoutingManager();
   rm.SetRouteBuildingListener([rf](routing::RouterResultCode e, storage::CountriesSet const & countries)
   { CallRoutingListener(rf, static_cast<int>(e), countries); });
+  rm.SetTrafficRouteSuggestionListener([rf]() { CallTrafficRouteSuggestionListener(rf); });
   rm.SetPreviewedTurnChangedCallback([rf](bool isPreviewing, uint32_t segmentIndex)
   { CallTurnPreviewChangedListener(rf, isPreviewing, segmentIndex); });
 }

@@ -94,6 +94,12 @@ public class NavigationScreen extends BaseMapScreen implements RoutingController
     mRoutingController.cancel();
   }
 
+  @Override
+  public void onTrafficRouteAvailable()
+  {
+    CarToast.makeText(getCarContext(), R.string.traffic_route_review_on_phone, CarToast.LENGTH_LONG).show();
+  }
+
   /**
    * To verify your app's navigation functionality when you submit it to the Google Play Store, your app must implement
    * the NavigationManagerCallback.onAutoDriveEnabled callback. When this callback is called, your app must simulate

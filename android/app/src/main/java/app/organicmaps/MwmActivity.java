@@ -222,6 +222,9 @@ public class MwmActivity extends BaseMwmFragmentActivity
   @Nullable
   private Dialog mAlertDialog;
 
+  @Nullable
+  private Dialog mTrafficRouteDialog;
+
   @SuppressWarnings("NotNullFieldNotInitialized")
   @NonNull
   private ActivityResultLauncher<String[]> mLocationPermissionRequest;
@@ -1745,6 +1748,12 @@ public class MwmActivity extends BaseMwmFragmentActivity
   @Override
   public void onNavigationCancelled()
   {
+    if (mTrafficRouteDialog != null)
+    {
+      mTrafficRouteDialog.dismiss();
+      mTrafficRouteDialog = null;
+    }
+
     closeFloatingToolbarsAndPanels(true);
     ThemeSwitcher.INSTANCE.restart(mMapController.isRenderingActive());
     if (mRoutingPlanInplaceController == null)
@@ -1824,6 +1833,28 @@ public class MwmActivity extends BaseMwmFragmentActivity
       return;
 
     closeSearchToolbar(true, true);
+  }
+
+  @Override
+  public void onTrafficRouteAvailable()
+  {
+    if (isFinishing() || isDestroyed() || (mTrafficRouteDialog != null && mTrafficRouteDialog.isShowing()))
+      return;
+
+    RoutingController routingController = RoutingController.get();
+    mTrafficRouteDialog = new MaterialAlertDialogBuilder(this)
+        .setTitle(R.string.traffic_route_suggestion_title)
+        .setMessage(R.string.traffic_route_suggestion_message)
+        .setPositiveButton(R.string.traffic_route_take_new,
+                           (dialog, which) -> routingController.acceptSuggestedTrafficRoute())
+        .setNegativeButton(R.string.traffic_route_keep_current,
+                           (dialog, which) -> routingController.declineSuggestedTrafficRoute())
+        .setOnCancelListener(dialog -> routingController.declineSuggestedTrafficRoute())
+        .setOnDismissListener(dialog -> {
+          if (mTrafficRouteDialog == dialog)
+            mTrafficRouteDialog = null;
+        })
+        .show();
   }
 
   @Override

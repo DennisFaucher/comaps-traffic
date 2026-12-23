@@ -136,6 +136,7 @@ public:
     RebuildAfterPointsLoading = 0,
   };
   using RouteRecommendCallback = std::function<void(Recommendation)>;
+  using TrafficRouteSuggestionCallback = std::function<void()>;
 
   RoutingManager(Callbacks && callbacks, Delegate & delegate);
   ~RoutingManager();
@@ -158,6 +159,8 @@ public:
   bool IsRoutingFollowing() const { return m_routingSession.IsFollowing(); }
   bool IsRouteValid() const { return m_routingSession.IsRouteValid(); }
   void BuildRoute(uint32_t timeoutSec = routing::RouterDelegate::kNoTimeout);
+  void AcceptSuggestedTrafficRoute();
+  void DeclineSuggestedTrafficRoute();
   void SetUserCurrentPosition(m2::PointD const & position);
   void ResetRoutingSession()
   {
@@ -197,6 +200,10 @@ public:
   void SetRouteRecommendationListener(RouteRecommendCallback const & recommendCallback)
   {
     m_routeRecommendCallback = recommendCallback;
+  }
+  void SetTrafficRouteSuggestionListener(TrafficRouteSuggestionCallback const & callback)
+  {
+    m_trafficRouteSuggestionCallback = callback;
   }
   void FollowRoute();
   void CloseRouting(bool removeRoutePoints);
@@ -412,6 +419,7 @@ private:
   RouteSpeedCamShowCallback m_routeSpeedCamShowCallback;
   RouteSpeedCamsClearCallback m_routeSpeedCamsClearCallback;
   RouteRecommendCallback m_routeRecommendCallback;
+  TrafficRouteSuggestionCallback m_trafficRouteSuggestionCallback;
   Callbacks m_callbacks;
   df::DrapeEngineSafePtr m_drapeEngine;
   routing::RouterType m_currentRouterType = routing::RouterType::Count;
