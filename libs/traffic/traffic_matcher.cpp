@@ -110,11 +110,18 @@ SpeedGroup SpeedGroupFromTrafficLevel(double trafficLevel, bool roadClosure)
   return GetSpeedGroupByPercentage(std::clamp(trafficLevel, 0.0, 1.0) * 100.0);
 }
 
-void MatchFlowSegmentToFeatures(DataSource const & dataSource, FlowSegment const & segment, m2::RectD const & rect,
+void MatchFlowSegmentToFeatures(DataSource const & dataSource, FlowSegment const & segment,
                                 std::map<MwmSet::MwmId, TrafficInfo::Coloring> & out)
 {
   if (segment.points.empty())
     return;
+
+  // Only roads near the flow segment can match, so search a small box around it instead of the whole viewport.
+  m2::RectD rect;
+  for (auto const & p : segment.points)
+    rect.Add(mercator::FromLatLon(p.lat, p.lon));
+  double const margin = mercator::MetersToMercator(2.0 * kMaxMatchDistanceMeters);
+  rect.Inflate(margin, margin);
 
   SpeedGroup const group = SpeedGroupFromTrafficLevel(segment.trafficLevel, segment.roadClosure);
   if (group == SpeedGroup::Unknown)

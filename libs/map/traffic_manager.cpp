@@ -37,6 +37,9 @@ int constexpr kMinFlowTileZoom = 13;
 int constexpr kMaxFlowTileZoom = 16;
 int constexpr kMaxFlowTilesPerPoll = 16;
 
+// Pause after a viewport-triggered wakeup so that a continuous pan coalesces into a single poll.
+auto constexpr kViewportSettleTime = std::chrono::milliseconds(300);
+
 std::string const kTomTomApiKeySecureStorageKey = "TomTomTrafficApiKey";
 
 std::string LoadTomTomApiKey()
@@ -45,6 +48,21 @@ std::string LoadTomTomApiKey()
   if (GetPlatform().GetSecureStorage().Load(kTomTomApiKeySecureStorageKey, key) && !key.empty())
     return key;
   return {};
+}
+
+std::vector<traffic::TileKey> FlowTilesForScreen(ScreenBase const & screen)
+{
+  double const zoom = df::GetZoomLevel(screen.GetScale());
+  if (zoom < df::kRoadClass0ZoomLevel)
+    return {};
+
+  m2::RectD const rect = screen.ClipRect();
+  ms::LatLon const topLeft = mercator::ToLatLon(m2::PointD(rect.minX(), rect.maxY()));
+  ms::LatLon const bottomRight = mercator::ToLatLon(m2::PointD(rect.maxX(), rect.minY()));
+  int const flowTileZoom =
+      static_cast<int>(std::clamp(zoom, static_cast<double>(kMinFlowTileZoom), static_cast<double>(kMaxFlowTileZoom)));
+  return traffic::TilesForRect(bottomRight.m_lat, topLeft.m_lon, topLeft.m_lat, bottomRight.m_lon, flowTileZoom,
+                               kMaxFlowTilesPerPoll);
 }
 
 bool IsUsableKey(std::string const & key)
@@ -147,6 +165,7 @@ void TrafficManager::Clear()
   m_lastDrapeMwmsByRect.clear();
   m_lastRoutingMwmsByRect.clear();
   m_pendingPoll = false;
+  m_polledTiles.clear();
   m_lastPollTime = std::chrono::steady_clock::time_point{};
 }
 
@@ -216,7 +235,10 @@ void TrafficManager::UpdateMyPosition(MyPosition const & myPosition)
 
 void TrafficManager::UpdateViewport(ScreenBase const & screen)
 {
-  m_currentModelView = {screen, true /* initialized */};
+  {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_currentModelView = {screen, true /* initialized */};
+  }
 
   if (!IsEnabled() || IsInvalidState() || m_isPaused)
     return;
@@ -226,6 +248,23 @@ void TrafficManager::UpdateViewport(ScreenBase const & screen)
 
   // Request traffic.
   UpdateActiveMwms(screen.ClipRect(), m_lastDrapeMwmsByRect, m_activeDrapeMwms);
+
+  // The MWM set rarely changes while panning, so also poll when the viewport reaches a flow tile
+  // that the last poll did not cover.
+  bool needsPoll = false;
+  {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    for (auto const & tile : FlowTilesForScreen(screen))
+    {
+      if (m_polledTiles.count(tile) == 0)
+      {
+        needsPoll = true;
+        break;
+      }
+    }
+  }
+  if (needsPoll)
+    SchedulePoll();
 }
 
 void TrafficManager::SchedulePoll()
@@ -253,6 +292,13 @@ void TrafficManager::ThreadRoutine()
         return;
       if (m_isPaused)
         continue;
+      if (m_pendingPoll)
+      {
+        // Let a pan or zoom gesture settle; PollOnce reads the latest viewport.
+        m_condition.wait_for(lock, kViewportSettleTime, [this] { return !m_isRunning; });
+        if (!m_isRunning)
+          return;
+      }
       m_pendingPoll = false;
     }
     if (!IsEnabled())
@@ -283,17 +329,15 @@ void TrafficManager::PollOnce()
   if (df::GetZoomLevel(modelView.first.GetScale()) < df::kRoadClass0ZoomLevel)
     return;
 
-  m2::RectD const rect = modelView.first.ClipRect();
-  ms::LatLon const topLeft = mercator::ToLatLon(m2::PointD(rect.minX(), rect.maxY()));
-  ms::LatLon const bottomRight = mercator::ToLatLon(m2::PointD(rect.maxX(), rect.minY()));
-
-  int const flowTileZoom = static_cast<int>(std::clamp(df::GetZoomLevel(modelView.first.GetScale()),
-                                                       static_cast<double>(kMinFlowTileZoom),
-                                                       static_cast<double>(kMaxFlowTileZoom)));
-  auto const tiles = traffic::TilesForRect(bottomRight.m_lat, topLeft.m_lon, topLeft.m_lat, bottomRight.m_lon,
-                                           flowTileZoom, kMaxFlowTilesPerPoll);
+  auto const tiles = FlowTilesForScreen(modelView.first);
   if (tiles.empty())
     return;
+
+  {
+    // Optimistically mark the tiles as covered so viewport updates during the poll do not queue a redundant one.
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_polledTiles = std::set<traffic::TileKey>(tiles.begin(), tiles.end());
+  }
 
   ChangeState(TrafficState::WaitingData);
 
@@ -310,6 +354,10 @@ void TrafficManager::PollOnce()
     if (!request.RunHttpRequest(response) || request.ErrorCode() != 200)
     {
       LOG(LWARNING, ("Traffic: TomTom tile request failed, status =", request.ErrorCode()));
+      {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_polledTiles.erase(tileKey);
+      }
       continue;
     }
     anyOk = true;
@@ -318,7 +366,7 @@ void TrafficManager::PollOnce()
     auto const segments = traffic::DecodeFlowTile(tile, tileKey);
     decodedSegmentCount += segments.size();
     for (auto const & segment : segments)
-      traffic::MatchFlowSegmentToFeatures(*m_dataSource, segment, rect, merged);
+      traffic::MatchFlowSegmentToFeatures(*m_dataSource, segment, merged);
   }
 
   {

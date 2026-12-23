@@ -17,7 +17,7 @@ namespace traffic
 
 SpeedGroup SpeedGroupFromTrafficLevel(double trafficLevel, bool roadClosure);
 
-void MatchFlowSegmentToFeatures(DataSource const & dataSource, FlowSegment const & segment, m2::RectD const & rect,
+void MatchFlowSegmentToFeatures(DataSource const & dataSource, FlowSegment const & segment,
                                 std::map<MwmSet::MwmId, TrafficInfo::Coloring> & out);
 
 }  // namespace traffic

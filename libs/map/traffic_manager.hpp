@@ -1,5 +1,6 @@
 #pragma once
 
+#include "traffic/tomtom_flow.hpp"
 #include "traffic/traffic_info.hpp"
 
 #include "drape_frontend/drape_engine_safe_ptr.hpp"
@@ -146,6 +147,8 @@ private:
   traffic::TrafficObserver * m_observer = nullptr;
 
   bool m_pendingPoll = false;
+  // Flow tiles covered by the last (or in-flight) poll. A viewport that needs a tile outside this set triggers a poll.
+  std::set<traffic::TileKey> m_polledTiles;
   std::chrono::steady_clock::time_point m_lastPollTime;
 
   // These fields have a flag of their initialization.
