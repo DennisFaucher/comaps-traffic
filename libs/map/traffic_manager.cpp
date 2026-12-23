@@ -244,13 +244,13 @@ void TrafficManager::ThreadRoutine()
   {
     {
       std::unique_lock<std::mutex> lock(m_mutex);
-      bool const shouldPoll = m_condition.wait_for(lock, kUpdateInterval, [this]
+      m_condition.wait_for(lock, kUpdateInterval, [this]
       {
         return !m_isRunning || (m_pendingPoll && !m_isPaused);
       });
       if (!m_isRunning)
         return;
-      if (!shouldPoll && !m_pendingPoll)
+      if (m_isPaused)
         continue;
       m_pendingPoll = false;
     }
@@ -401,7 +401,7 @@ void TrafficManager::Resume()
     return;
 
   m_isPaused = false;
-  m_condition.notify_one();
+  SchedulePoll();
 }
 
 void TrafficManager::SetSimplifiedColorScheme(bool simplified)

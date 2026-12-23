@@ -1637,6 +1637,9 @@ void Framework::CreateDrapeEngine(ref_ptr<dp::GraphicsContextFactory> contextFac
   m_routingManager.SetDrapeEngine(make_ref(m_drapeEngine), allow3d);
   m_trafficManager.SetDrapeEngine(make_ref(m_drapeEngine));
   m_trafficManager.SetDataSource(m_featuresFetcher.GetDataSource());
+  // The traffic setting survives process restarts, while TrafficManager starts disabled.
+  // Sync it after attaching the engine and data source so a saved traffic layer resumes polling.
+  m_trafficManager.SetEnabled(hasTraffic);
   m_transitManager.SetDrapeEngine(make_ref(m_drapeEngine));
   m_isolinesManager.SetDrapeEngine(make_ref(m_drapeEngine));
   m_searchMarks.SetDrapeEngine(make_ref(m_drapeEngine));
