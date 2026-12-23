@@ -43,7 +43,7 @@ enum class RoadClass : uint8_t
 
 int constexpr kRoadClass0ZoomLevel = 10;
 int constexpr kRoadClass1ZoomLevel = 12;
-int constexpr kRoadClass2ZoomLevel = 15;
+int constexpr kRoadClass2ZoomLevel = 14;
 
 struct TrafficSegmentID
 {

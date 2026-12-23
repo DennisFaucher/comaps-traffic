@@ -33,7 +33,8 @@ auto constexpr kNetworkErrorTimeout = minutes(20);
 
 auto constexpr kMaxRetriesCount = 5;
 
-int constexpr kFlowTileZoom = 13;
+int constexpr kMinFlowTileZoom = 13;
+int constexpr kMaxFlowTileZoom = 16;
 int constexpr kMaxFlowTilesPerPoll = 16;
 
 std::string const kTomTomApiKeySecureStorageKey = "TomTomTrafficApiKey";
@@ -286,8 +287,11 @@ void TrafficManager::PollOnce()
   ms::LatLon const topLeft = mercator::ToLatLon(m2::PointD(rect.minX(), rect.maxY()));
   ms::LatLon const bottomRight = mercator::ToLatLon(m2::PointD(rect.maxX(), rect.minY()));
 
+  int const flowTileZoom = static_cast<int>(std::clamp(df::GetZoomLevel(modelView.first.GetScale()),
+                                                       static_cast<double>(kMinFlowTileZoom),
+                                                       static_cast<double>(kMaxFlowTileZoom)));
   auto const tiles = traffic::TilesForRect(bottomRight.m_lat, topLeft.m_lon, topLeft.m_lat, bottomRight.m_lon,
-                                           kFlowTileZoom, kMaxFlowTilesPerPoll);
+                                           flowTileZoom, kMaxFlowTilesPerPoll);
   if (tiles.empty())
     return;
 
