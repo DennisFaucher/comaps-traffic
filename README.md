@@ -2,6 +2,9 @@
 
 This is a fork of [CoMaps](https://codeberg.org/comaps/comaps), an offline-first maps app. This fork adds TomTom live traffic to the Android app.
 
+<img width="1080" height="2400" alt="Screenshot_20261223-114137" src="https://github.com/user-attachments/assets/83c1c831-6432-48e3-ba63-65a6011c0c8a" />
+
+
 ## Changes
 
 - Shows TomTom traffic speeds and road closures on the map.
