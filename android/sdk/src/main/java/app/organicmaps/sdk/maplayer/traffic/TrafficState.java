@@ -98,4 +98,10 @@ enum TrafficState {
   static native void nativeDisable();
 
   static native boolean nativeIsEnabled();
+
+  static native boolean nativeHasApiKey();
+
+  static native void nativeSetApiKey(@NonNull String apiKey);
+
+  static native void nativeClearApiKey();
 }

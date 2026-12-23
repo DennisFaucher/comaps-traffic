@@ -69,6 +69,12 @@ void TrafficInfo::SetTrafficKeysForTesting(vector<RoadSegmentId> const & keys)
   m_availability = Availability::IsAvailable;
 }
 
+void TrafficInfo::SetColoring(Coloring const & coloring)
+{
+  m_coloring = coloring;
+  m_availability = Availability::IsAvailable;
+}
+
 SpeedGroup TrafficInfo::GetSpeedGroup(RoadSegmentId const & id) const
 {
   auto const it = m_coloring.find(id);

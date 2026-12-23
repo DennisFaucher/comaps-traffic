@@ -13,7 +13,7 @@ public enum Mode
     @Override
     public boolean isEnabled(@NonNull Context context)
     {
-      return !SubwayManager.isEnabled() && TrafficManager.INSTANCE.isEnabled();
+      return TrafficManager.INSTANCE.isEnabled();
     }
 
     @Override

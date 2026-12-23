@@ -105,6 +105,7 @@ public:
    */
   static TrafficInfo BuildForTesting(Coloring && coloring);
   void SetTrafficKeysForTesting(std::vector<RoadSegmentId> const & keys);
+  void SetColoring(Coloring const & coloring);
 
   /**
    * @brief Returns the latest known speed group by a feature segment's ID.
@@ -202,7 +203,7 @@ public:
   virtual ~TrafficObserver() = default;
 
   virtual void OnTrafficInfoClear() = 0;
-  virtual void OnTrafficInfoAdded(traffic::TrafficInfo && info) = 0;
+  virtual void OnTrafficInfoAdded(std::vector<traffic::TrafficInfo> && infos) = 0;
   virtual void OnTrafficInfoRemoved(MwmSet::MwmId const & mwmId) = 0;
 };
 

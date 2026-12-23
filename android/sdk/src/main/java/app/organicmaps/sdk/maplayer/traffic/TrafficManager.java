@@ -117,6 +117,24 @@ public enum TrafficManager {
       disable();
   }
 
+  public boolean hasApiKey()
+  {
+    checkInitialization();
+    return TrafficState.nativeHasApiKey();
+  }
+
+  public void setApiKey(@NonNull String apiKey)
+  {
+    checkInitialization();
+    TrafficState.nativeSetApiKey(apiKey);
+  }
+
+  public void clearApiKey()
+  {
+    checkInitialization();
+    TrafficState.nativeClearApiKey();
+  }
+
   private class TrafficStateListener implements TrafficState.StateChangeListener
   {
     @Override

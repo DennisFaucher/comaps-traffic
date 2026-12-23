@@ -20,6 +20,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <set>
@@ -31,6 +32,8 @@ namespace df
 {
 class DrapeEngine;
 }  // namespace df
+
+class DataSource;
 
 class TrafficManager final
 {
@@ -80,6 +83,7 @@ public:
   void SetStateListener(TrafficStateChangedFn const & onStateChangedFn);
 
   void SetDrapeEngine(ref_ptr<df::DrapeEngine> engine);
+  void SetDataSource(DataSource const & dataSource);
   /**
    * @brief Sets the version of the MWM used locally.
    */
@@ -87,6 +91,10 @@ public:
 
   void SetEnabled(bool enabled);
   bool IsEnabled() const;
+
+  bool HasApiKey() const;
+  void SetApiKey(std::string const & apiKey);
+  void ClearApiKey();
 
   void UpdateViewport(ScreenBase const & screen);
   void UpdateMyPosition(MyPosition const & myPosition);
@@ -103,13 +111,9 @@ public:
   bool HasSimplifiedColorScheme() const { return m_hasSimplifiedColorScheme; }
 
 private:
-
-
-
-
-
   void ThreadRoutine();
-
+  void PollOnce();
+  void SchedulePoll();
 
   void UpdateActiveMwms(m2::RectD const & rect, std::vector<MwmSet::MwmId> & lastMwmsByRect,
                         std::set<MwmSet::MwmId> & activeMwms);
@@ -138,6 +142,11 @@ private:
 
   df::DrapeEngineSafePtr m_drapeEngine;
   std::atomic<int64_t> m_currentDataVersion;
+  DataSource const * m_dataSource = nullptr;
+  traffic::TrafficObserver * m_observer = nullptr;
+
+  bool m_pendingPoll = false;
+  std::chrono::steady_clock::time_point m_lastPollTime;
 
   // These fields have a flag of their initialization.
   std::pair<MyPosition, bool> m_currentPosition = {MyPosition(), false};
@@ -153,6 +162,7 @@ private:
   std::condition_variable m_condition;
 
   std::vector<MwmSet::MwmId> m_lastDrapeMwmsByRect;
+  std::vector<MwmSet::MwmId> m_lastRoutingMwmsByRect;
   std::set<MwmSet::MwmId> m_activeDrapeMwms;
   std::set<MwmSet::MwmId> m_activeRoutingMwms;
 

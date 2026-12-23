@@ -962,21 +962,26 @@ void RoutingSession::OnTrafficInfoClear()
   RebuildRouteOnTrafficUpdate();
 }
 
-void RoutingSession::OnTrafficInfoAdded(TrafficInfo && info)
+void RoutingSession::OnTrafficInfoAdded(vector<TrafficInfo> && infos)
 {
-  TrafficInfo::Coloring const & fullColoring = info.GetColoring();
-  auto coloring = std::make_shared<TrafficInfo::Coloring>();
-  for (auto const & kv : fullColoring)
+  using TrafficUpdate = std::pair<MwmSet::MwmId, std::shared_ptr<TrafficInfo::Coloring const>>;
+  vector<TrafficUpdate> updates;
+  updates.reserve(infos.size());
+  for (auto const & info : infos)
   {
-    ASSERT_NOT_EQUAL(kv.second, SpeedGroup::Unknown, ());
-    coloring->insert(kv);
+    auto coloring = std::make_shared<TrafficInfo::Coloring>();
+    for (auto const & kv : info.GetColoring())
+    {
+      ASSERT_NOT_EQUAL(kv.second, SpeedGroup::Unknown, ());
+      coloring->insert(kv);
+    }
+    updates.emplace_back(info.GetMwmId(), std::move(coloring));
   }
 
-  // Note. |coloring| should not be used after this call on gui thread.
-  auto const mwmId = info.GetMwmId();
-  GetPlatform().RunTask(Platform::Thread::Gui, [this, mwmId, coloring]()
+  GetPlatform().RunTask(Platform::Thread::Gui, [this, updates = std::move(updates)]()
   {
-    Set(mwmId, coloring);
+    for (auto const & [mwmId, coloring] : updates)
+      Set(mwmId, coloring);
     RebuildRouteOnTrafficUpdate();
   });
 }

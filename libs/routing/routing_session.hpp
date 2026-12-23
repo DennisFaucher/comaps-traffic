@@ -30,6 +30,7 @@
 #include <optional>
 #include <queue>
 #include <string>
+#include <vector>
 
 namespace location
 {
@@ -242,7 +243,7 @@ public:
   // RoutingObserver overrides:
   void OnTrafficInfoClear() override;
   /// \note. This method may be called from any thread because it touches class data on gui thread.
-  void OnTrafficInfoAdded(traffic::TrafficInfo && info) override;
+  void OnTrafficInfoAdded(std::vector<traffic::TrafficInfo> && infos) override;
   /// \note. This method may be called from any thread because it touches class data on gui thread.
   void OnTrafficInfoRemoved(MwmSet::MwmId const & mwmId) override;
 

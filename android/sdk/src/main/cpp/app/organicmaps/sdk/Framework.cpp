@@ -762,17 +762,20 @@ void Framework::SetIsolinesListener(IsolinesManager::IsolinesStateChangedFn cons
 
 bool Framework::IsTrafficEnabled()
 {
-  return NativeFramework()->DrivingMapModeHasTraffic();
+  return NativeFramework()->CurrentMapMode() == MapMode::Driving &&
+         NativeFramework()->DrivingMapModeHasTraffic();
 }
 
 void Framework::EnableTraffic()
 {
+  NativeFramework()->SwitchToMapMode(MapMode::Driving);
   NativeFramework()->DrivingMapModeSetTraffic(true);
 }
 
 void Framework::DisableTraffic()
 {
   NativeFramework()->DrivingMapModeSetTraffic(false);
+  NativeFramework()->SwitchToMapMode(MapMode::Default);
 }
 
 void Framework::SetMyPositionModeListener(location::TMyPositionModeChanged const & fn)

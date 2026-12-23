@@ -6,10 +6,20 @@
 
 #include "geometry/mercator.hpp"
 
+#include "platform/http_client.hpp"
 #include "platform/platform.hpp"
+#include "platform/secure_storage.hpp"
+
+#include "traffic/speed_groups.hpp"
+#include "traffic/tomtom_flow.hpp"
+#include "traffic/traffic_matcher.hpp"
 
 #include "base/assert.hpp"
 #include "base/logging.hpp"
+
+#include <algorithm>
+#include <map>
+#include <memory>
 
 using namespace std::chrono;
 
@@ -22,12 +32,48 @@ auto constexpr kOutdatedDataTimeout = minutes(5) + kUpdateInterval;
 auto constexpr kNetworkErrorTimeout = minutes(20);
 
 auto constexpr kMaxRetriesCount = 5;
+
+int constexpr kFlowTileZoom = 13;
+int constexpr kMaxFlowTilesPerPoll = 16;
+
+std::string const kTomTomApiKeySecureStorageKey = "TomTomTrafficApiKey";
+
+std::string LoadTomTomApiKey()
+{
+  std::string key;
+  if (GetPlatform().GetSecureStorage().Load(kTomTomApiKeySecureStorageKey, key) && !key.empty())
+    return key;
+  return {};
+}
+
+bool IsUsableKey(std::string const & key)
+{
+  return !key.empty() && key != "YOUR_API_KEY" && key != "YOUR_TOMTOM_API_KEY";
+}
 }  // namespace
+
+bool TrafficManager::HasApiKey() const
+{
+  return IsUsableKey(LoadTomTomApiKey());
+}
+
+void TrafficManager::SetApiKey(std::string const & apiKey)
+{
+  GetPlatform().GetSecureStorage().Save(kTomTomApiKeySecureStorageKey, apiKey);
+  if (IsEnabled())
+    SchedulePoll();
+}
+
+void TrafficManager::ClearApiKey()
+{
+  GetPlatform().GetSecureStorage().Remove(kTomTomApiKeySecureStorageKey);
+}
 
 TrafficManager::TrafficManager(GetMwmsByRectFn const & getMwmsByRectFn, size_t maxCacheSizeBytes,
                                traffic::TrafficObserver & observer)
   : m_getMwmsByRectFn(getMwmsByRectFn)
   , m_currentDataVersion(0)
+  , m_observer(&observer)
   , m_state(TrafficState::Disabled)
   , m_isRunning(true)
   , m_isPaused(false)
@@ -74,26 +120,43 @@ void TrafficManager::SetEnabled(bool enabled)
     std::lock_guard<std::mutex> lock(m_mutex);
     if (enabled == IsEnabled())
       return;
+    Clear();
     ChangeState(enabled ? TrafficState::Enabled : TrafficState::Disabled);
   }
 
   m_drapeEngine.SafeCall(&df::DrapeEngine::EnableTraffic, enabled);
 
   if (enabled)
+    SchedulePoll();
+  else if (m_observer != nullptr)
   {
-  }
-  else
-  {
+    // OnTrafficInfoClear expects the GUI thread (see RoutingSession).
+    GetPlatform().RunTask(Platform::Thread::Gui, [this]()
+    {
+      if (m_observer != nullptr)
+        m_observer->OnTrafficInfoClear();
+    });
   }
 }
 
 void TrafficManager::Clear()
 {
+  m_activeDrapeMwms.clear();
+  m_activeRoutingMwms.clear();
+  m_lastDrapeMwmsByRect.clear();
+  m_lastRoutingMwmsByRect.clear();
+  m_pendingPoll = false;
+  m_lastPollTime = std::chrono::steady_clock::time_point{};
 }
 
 void TrafficManager::SetDrapeEngine(ref_ptr<df::DrapeEngine> engine)
 {
   m_drapeEngine.Set(engine);
+}
+
+void TrafficManager::SetDataSource(DataSource const & dataSource)
+{
+  m_dataSource = &dataSource;
 }
 
 void TrafficManager::SetCurrentDataVersion(int64_t dataVersion)
@@ -131,6 +194,8 @@ void TrafficManager::UpdateActiveMwms(m2::RectD const & rect, std::vector<MwmSet
       if (mwm.IsAlive())
         activeMwms.insert(mwm);
   }
+  if (!IsInvalidState())
+    SchedulePoll();
 }
 
 void TrafficManager::UpdateMyPosition(MyPosition const & myPosition)
@@ -145,6 +210,7 @@ void TrafficManager::UpdateMyPosition(MyPosition const & myPosition)
 
   m2::RectD const rect = mercator::RectByCenterXYAndSizeInMeters(myPosition.m_position, kSquareSideM / 2.0);
   // Request traffic.
+  UpdateActiveMwms(rect, m_lastRoutingMwmsByRect, m_activeRoutingMwms);
 }
 
 void TrafficManager::UpdateViewport(ScreenBase const & screen)
@@ -161,8 +227,133 @@ void TrafficManager::UpdateViewport(ScreenBase const & screen)
   UpdateActiveMwms(screen.ClipRect(), m_lastDrapeMwmsByRect, m_activeDrapeMwms);
 }
 
+void TrafficManager::SchedulePoll()
+{
+  if (!IsEnabled() || m_isPaused)
+    return;
+  {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_pendingPoll = true;
+  }
+  m_condition.notify_one();
+}
+
 void TrafficManager::ThreadRoutine()
 {
+  while (true)
+  {
+    {
+      std::unique_lock<std::mutex> lock(m_mutex);
+      bool const shouldPoll = m_condition.wait_for(lock, kUpdateInterval, [this]
+      {
+        return !m_isRunning || (m_pendingPoll && !m_isPaused);
+      });
+      if (!m_isRunning)
+        return;
+      if (!shouldPoll && !m_pendingPoll)
+        continue;
+      m_pendingPoll = false;
+    }
+    if (!IsEnabled())
+      continue;
+    PollOnce();
+  }
+}
+
+void TrafficManager::PollOnce()
+{
+  std::string const apiKey = LoadTomTomApiKey();
+  if (!IsUsableKey(apiKey))
+  {
+    LOG(LWARNING, ("Traffic: no TomTom API key configured, skipping poll"));
+    ChangeState(TrafficState::NoData);
+    return;
+  }
+  if (m_dataSource == nullptr)
+    return;
+
+  std::pair<ScreenBase, bool> modelView;
+  {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    modelView = m_currentModelView;
+  }
+  if (!modelView.second)
+    return;
+  if (df::GetZoomLevel(modelView.first.GetScale()) < df::kRoadClass0ZoomLevel)
+    return;
+
+  m2::RectD const rect = modelView.first.ClipRect();
+  ms::LatLon const topLeft = mercator::ToLatLon(m2::PointD(rect.minX(), rect.maxY()));
+  ms::LatLon const bottomRight = mercator::ToLatLon(m2::PointD(rect.maxX(), rect.minY()));
+
+  auto const tiles = traffic::TilesForRect(bottomRight.m_lat, topLeft.m_lon, topLeft.m_lat, bottomRight.m_lon,
+                                           kFlowTileZoom, kMaxFlowTilesPerPoll);
+  if (tiles.empty())
+    return;
+
+  ChangeState(TrafficState::WaitingData);
+
+  std::map<MwmSet::MwmId, traffic::TrafficInfo::Coloring> merged;
+  bool anyOk = false;
+  size_t fetchedTileCount = 0;
+  size_t decodedSegmentCount = 0;
+  for (auto const & tileKey : tiles)
+  {
+    std::string url = traffic::BuildFlowTileUrl(tileKey, apiKey);
+    platform::HttpClient request(url);
+    request.SetTimeout(15.0);
+    std::string response;
+    if (!request.RunHttpRequest(response) || request.ErrorCode() != 200)
+    {
+      LOG(LWARNING, ("Traffic: TomTom tile request failed, status =", request.ErrorCode()));
+      continue;
+    }
+    anyOk = true;
+    ++fetchedTileCount;
+    std::vector<uint8_t> tile(response.begin(), response.end());
+    auto const segments = traffic::DecodeFlowTile(tile, tileKey);
+    decodedSegmentCount += segments.size();
+    for (auto const & segment : segments)
+      traffic::MatchFlowSegmentToFeatures(*m_dataSource, segment, rect, merged);
+  }
+
+  {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_lastPollTime = steady_clock::now();
+  }
+
+  if (!anyOk)
+  {
+    ChangeState(TrafficState::NetworkError);
+    return;
+  }
+  size_t matchedSegmentCount = 0;
+  for (auto const & [mwmId, coloring] : merged)
+    matchedSegmentCount += coloring.size();
+  LOG(LINFO, ("Traffic: TomTom poll fetched", fetchedTileCount, "/", tiles.size(), "tiles; decoded",
+              decodedSegmentCount, "flow segments; matched", matchedSegmentCount, "road segments across",
+              merged.size(), "MWMs"));
+  if (merged.empty())
+  {
+    ChangeState(TrafficState::NoData);
+    return;
+  }
+
+  std::vector<traffic::TrafficInfo> infos;
+  infos.reserve(merged.size());
+  for (auto const & kv : merged)
+  {
+    if (!kv.first.IsAlive() || kv.second.empty())
+      continue;
+    traffic::TrafficInfo info(kv.first, m_currentDataVersion.load());
+    info.SetColoring(kv.second);
+    m_drapeEngine.SafeCall(&df::DrapeEngine::UpdateTraffic, static_cast<traffic::TrafficInfo const &>(info));
+    infos.emplace_back(std::move(info));
+  }
+  // Send the whole poll to the routing observer so it can rebuild once after all MWMs are updated.
+  if (m_observer != nullptr && !infos.empty())
+    m_observer->OnTrafficInfoAdded(std::move(infos));
+  ChangeState(TrafficState::Enabled);
 }
 
 bool TrafficManager::IsEnabled() const
@@ -210,6 +401,7 @@ void TrafficManager::Resume()
     return;
 
   m_isPaused = false;
+  m_condition.notify_one();
 }
 
 void TrafficManager::SetSimplifiedColorScheme(bool simplified)

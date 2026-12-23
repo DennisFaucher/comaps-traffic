@@ -53,6 +53,12 @@
     android:summary="@string/prefs_group_privacy_summary" />
 
   <PreferenceScreen
+    android:key="pref_screen_traffic"
+    android:title="@string/traffic_tomtom_api_key_settings"
+    app:fragment="app.organicmaps.settings.TrafficSettingsFragment"
+    app:icon="@drawable/ic_layers_traffic" />
+
+  <PreferenceScreen
     android:key="pref_screen_advanced"
     android:title="@string/prefs_group_advanced"
     app:fragment="app.organicmaps.settings.AdvancedSettingsFragment"

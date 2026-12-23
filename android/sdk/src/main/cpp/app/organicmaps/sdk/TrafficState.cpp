@@ -47,4 +47,25 @@ JNIEXPORT void JNICALL Java_app_organicmaps_sdk_maplayer_traffic_TrafficState_na
   CHECK(g_framework, ("Framework isn't created yet!"));
   g_framework->DisableTraffic();
 }
+
+JNIEXPORT jboolean JNICALL Java_app_organicmaps_sdk_maplayer_traffic_TrafficState_nativeHasApiKey(JNIEnv * env,
+                                                                                                   jclass clazz)
+{
+  CHECK(g_framework, ("Framework isn't created yet!"));
+  return static_cast<jboolean>(g_framework->NativeFramework()->GetTrafficManager().HasApiKey());
+}
+
+JNIEXPORT void JNICALL Java_app_organicmaps_sdk_maplayer_traffic_TrafficState_nativeSetApiKey(JNIEnv * env,
+                                                                                              jclass clazz, jstring apiKey)
+{
+  CHECK(g_framework, ("Framework isn't created yet!"));
+  g_framework->NativeFramework()->GetTrafficManager().SetApiKey(jni::ToNativeString(env, apiKey));
+}
+
+JNIEXPORT void JNICALL Java_app_organicmaps_sdk_maplayer_traffic_TrafficState_nativeClearApiKey(JNIEnv * env,
+                                                                                                jclass clazz)
+{
+  CHECK(g_framework, ("Framework isn't created yet!"));
+  g_framework->NativeFramework()->GetTrafficManager().ClearApiKey();
+}
 }  // extern "C"

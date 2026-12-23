@@ -644,6 +644,15 @@
     <string name="traffic_update_app">Please update CoMaps</string>
     <!-- "traffic" as in "road congestion" -->
     <string name="traffic_data_unavailable">Traffic data is not available</string>
+    <string name="traffic_tomtom_api_key_title">TomTom API key required</string>
+    <string name="traffic_tomtom_api_key_message">Live traffic is provided by TomTom. Enter your free TomTom API key to enable it. It is stored only on this device.</string>
+    <string name="traffic_tomtom_api_key_hint">TomTom API key</string>
+    <string name="traffic_tomtom_api_key_settings">TomTom API key</string>
+    <string name="traffic_tomtom_api_key_settings_summary_set">API key is set. Tap to remove it.</string>
+    <string name="traffic_tomtom_api_key_settings_summary_unset">Not set. Tap to add a key for live traffic.</string>
+    <string name="traffic_tomtom_api_key_remove_title">Remove TomTom API key?</string>
+    <string name="traffic_tomtom_api_key_remove_message">Live traffic will stop loading until a new key is entered.</string>
+    <string name="remove">Remove</string>
     <string name="enable_logging">Enable logging</string>
     <!-- Settings: "Send general feedback" button -->
     <string name="feedback_general">General Feedback</string>

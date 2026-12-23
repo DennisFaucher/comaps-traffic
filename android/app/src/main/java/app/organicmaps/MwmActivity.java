@@ -73,6 +73,7 @@ import app.organicmaps.location.TrackRecordingService;
 import app.organicmaps.maplayer.MapButtonsController;
 import app.organicmaps.maplayer.MapButtonsViewModel;
 import app.organicmaps.maplayer.ToggleMapLayerFragment;
+import app.organicmaps.maplayer.traffic.TomTomApiKeyDialog;
 import app.organicmaps.routing.DirectionsPreviewBottomSheet;
 import app.organicmaps.routing.ManageRouteBottomSheet;
 import app.organicmaps.routing.NavigationController;
@@ -1224,6 +1225,8 @@ public class MwmActivity extends BaseMwmFragmentActivity
 
     mNavigationController.refresh(getApplicationContext());
     refreshLightStatusBar();
+    if (mMapController.isRenderingActive())
+      TomTomApiKeyDialog.showOnFirstLaunchIfNeeded(this);
 
     MwmApplication.from(this).getSensorHelper().addListener(this);
   }

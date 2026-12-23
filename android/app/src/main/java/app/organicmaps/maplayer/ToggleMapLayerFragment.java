@@ -12,6 +12,7 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 import app.organicmaps.MwmApplication;
 import app.organicmaps.R;
+import app.organicmaps.maplayer.traffic.TomTomApiKeyDialog;
 import app.organicmaps.sdk.maplayer.Mode;
 import app.organicmaps.sdk.util.SharedPropertiesUtils;
 import app.organicmaps.util.ThemeSwitcher;
@@ -72,7 +73,18 @@ public class ToggleMapLayerFragment extends Fragment
     Mode mode = item.getMode();
     Context context = v.getContext();
     SharedPropertiesUtils.setLayerMarkerShownForLayerMode(mode);
+    if (mode == Mode.TRAFFIC && !mode.isEnabled(context))
+    {
+      if (!app.organicmaps.sdk.maplayer.traffic.TrafficManager.INSTANCE.hasApiKey())
+      {
+        closeLayerBottomSheet();
+        TomTomApiKeyDialog.showIfNeeded(requireActivity());
+        return;
+      }
+    }
     mode.setEnabled(context, !mode.isEnabled(context));
+    if (mode == Mode.TRAFFIC)
+      closeLayerBottomSheet();
     // TODO: dirty hack :(
     if (mode == Mode.OUTDOORS)
       ThemeSwitcher.INSTANCE.restart(true);

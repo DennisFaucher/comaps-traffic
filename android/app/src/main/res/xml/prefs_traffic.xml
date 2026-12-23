@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<androidx.preference.PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
+  xmlns:app="http://schemas.android.com/apk/res-auto">
+
+  <Preference
+    android:key="@string/pref_traffic_tomtom_api_key"
+    android:title="@string/traffic_tomtom_api_key_settings"
+    app:icon="@drawable/ic_layers_traffic" />
+
+</androidx.preference.PreferenceScreen>

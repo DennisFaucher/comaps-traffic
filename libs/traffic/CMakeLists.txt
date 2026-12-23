@@ -7,6 +7,10 @@ set(SRC
   traffic_cache.hpp
   traffic_info.cpp
   traffic_info.hpp
+  tomtom_flow.cpp
+  tomtom_flow.hpp
+  traffic_matcher.cpp
+  traffic_matcher.hpp
 )
 
 omim_add_library(${PROJECT_NAME} ${SRC})
