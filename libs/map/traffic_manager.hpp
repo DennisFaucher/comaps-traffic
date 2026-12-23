@@ -149,6 +149,15 @@ private:
   bool m_pendingPoll = false;
   // Flow tiles covered by the last (or in-flight) poll. A viewport that needs a tile outside this set triggers a poll.
   std::set<traffic::TileKey> m_polledTiles;
+
+  // Matched colorings of recently fetched flow tiles, so panning back and forth or repeated polls do not spend
+  // TomTom API requests on tiles that are still fresh. Guarded by m_mutex.
+  struct CachedTile
+  {
+    std::chrono::steady_clock::time_point m_fetchedAt;
+    std::map<MwmSet::MwmId, traffic::TrafficInfo::Coloring> m_coloring;
+  };
+  std::map<traffic::TileKey, CachedTile> m_tileCache;
   std::chrono::steady_clock::time_point m_lastPollTime;
 
   // These fields have a flag of their initialization.

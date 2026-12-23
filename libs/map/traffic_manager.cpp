@@ -37,6 +37,10 @@ int constexpr kMinFlowTileZoom = 13;
 int constexpr kMaxFlowTileZoom = 16;
 int constexpr kMaxFlowTilesPerPoll = 16;
 
+// A flow tile fetched within this time is reused instead of being requested again (each request is billed).
+auto constexpr kTileCacheTtl = kUpdateInterval;
+size_t constexpr kMaxCachedTiles = 64;
+
 // Pause after a viewport-triggered wakeup so that a continuous pan coalesces into a single poll.
 auto constexpr kViewportSettleTime = std::chrono::milliseconds(300);
 
@@ -166,6 +170,7 @@ void TrafficManager::Clear()
   m_lastRoutingMwmsByRect.clear();
   m_pendingPoll = false;
   m_polledTiles.clear();
+  m_tileCache.clear();
   m_lastPollTime = std::chrono::steady_clock::time_point{};
 }
 
@@ -345,8 +350,26 @@ void TrafficManager::PollOnce()
   bool anyOk = false;
   size_t fetchedTileCount = 0;
   size_t decodedSegmentCount = 0;
+  size_t cachedTileCount = 0;
+  auto const mergeTile = [&merged](std::map<MwmSet::MwmId, traffic::TrafficInfo::Coloring> const & tileColoring)
+  {
+    for (auto const & [mwmId, coloring] : tileColoring)
+      merged[mwmId].insert(coloring.begin(), coloring.end());
+  };
   for (auto const & tileKey : tiles)
   {
+    {
+      std::lock_guard<std::mutex> lock(m_mutex);
+      auto const it = m_tileCache.find(tileKey);
+      if (it != m_tileCache.end() && steady_clock::now() - it->second.m_fetchedAt < kTileCacheTtl)
+      {
+        mergeTile(it->second.m_coloring);
+        ++cachedTileCount;
+        anyOk = true;
+        continue;
+      }
+    }
+
     std::string url = traffic::BuildFlowTileUrl(tileKey, apiKey);
     platform::HttpClient request(url);
     request.SetTimeout(15.0);
@@ -365,8 +388,30 @@ void TrafficManager::PollOnce()
     std::vector<uint8_t> tile(response.begin(), response.end());
     auto const segments = traffic::DecodeFlowTile(tile, tileKey);
     decodedSegmentCount += segments.size();
+    std::map<MwmSet::MwmId, traffic::TrafficInfo::Coloring> tileColoring;
     for (auto const & segment : segments)
-      traffic::MatchFlowSegmentToFeatures(*m_dataSource, segment, merged);
+      traffic::MatchFlowSegmentToFeatures(*m_dataSource, segment, tileColoring);
+    mergeTile(tileColoring);
+    {
+      std::lock_guard<std::mutex> lock(m_mutex);
+      m_tileCache[tileKey] = {steady_clock::now(), std::move(tileColoring)};
+    }
+  }
+
+  {
+    // Drop expired tiles and bound the cache size.
+    std::lock_guard<std::mutex> lock(m_mutex);
+    auto const now = steady_clock::now();
+    for (auto it = m_tileCache.begin(); it != m_tileCache.end();)
+      it = (now - it->second.m_fetchedAt > kOutdatedDataTimeout) ? m_tileCache.erase(it) : std::next(it);
+    while (m_tileCache.size() > kMaxCachedTiles)
+    {
+      auto oldest = m_tileCache.begin();
+      for (auto it = m_tileCache.begin(); it != m_tileCache.end(); ++it)
+        if (it->second.m_fetchedAt < oldest->second.m_fetchedAt)
+          oldest = it;
+      m_tileCache.erase(oldest);
+    }
   }
 
   {
@@ -382,7 +427,8 @@ void TrafficManager::PollOnce()
   size_t matchedSegmentCount = 0;
   for (auto const & [mwmId, coloring] : merged)
     matchedSegmentCount += coloring.size();
-  LOG(LINFO, ("Traffic: TomTom poll fetched", fetchedTileCount, "/", tiles.size(), "tiles; decoded",
+  LOG(LINFO, ("Traffic: TomTom poll fetched", fetchedTileCount, "+", cachedTileCount, "cached /", tiles.size(),
+              "tiles; decoded",
               decodedSegmentCount, "flow segments; matched", matchedSegmentCount, "road segments across",
               merged.size(), "MWMs"));
   if (merged.empty())
