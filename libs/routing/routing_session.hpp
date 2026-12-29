@@ -19,9 +19,11 @@
 
 #include "geometry/point2d.hpp"
 #include "geometry/point_with_altitude.hpp"
+#include "geometry/rect2d.hpp"
 
 #include "base/thread_checker.hpp"
 
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <limits>
@@ -41,6 +43,17 @@ namespace routing
 {
 class FollowingInfo;
 class Route;
+
+/// What the user needs to choose between the followed route and a faster one.
+struct TrafficRouteSuggestion
+{
+  int m_savingSec = 0;          // Meaningless if |m_isCurrentRouteBlocked|.
+  int m_newEtaSec = 0;          // Time to the destination by the new route.
+  double m_extraDistanceM = 0;  // Negative if the new route is shorter.
+  std::string m_viaRoad;        // May be empty.
+  bool m_isCurrentRouteBlocked = false;
+  m2::RectD m_divergenceRect;  // Covers the parts where the two routes differ.
+};
 
 /**
  * @brief This class is responsible for the route built in the program.
@@ -72,6 +85,9 @@ public:
   bool IsProcessingTrafficRouteUpdateResult() const;
   bool HasSuggestedTrafficRoute() const;
   std::shared_ptr<Route> AcceptSuggestedTrafficRoute();
+  std::shared_ptr<Route> GetSuggestedTrafficRoute() const;
+  TrafficRouteSuggestion const & GetTrafficRouteSuggestion() const;
+  double GetPassedMercatorDistance() const;
   void DeclineSuggestedTrafficRoute();
 
   m2::PointD GetStartPoint() const;
@@ -334,6 +350,8 @@ private:
   NeedMoreMapsCallback m_needMoreMapsCallback;
   RemoveRouteCallback m_removeRouteCallback;
   std::shared_ptr<Route> m_suggestedTrafficRoute;
+  TrafficRouteSuggestion m_trafficRouteSuggestion;
+  std::chrono::steady_clock::time_point m_lastTrafficRouteCheck;
   size_t m_trafficRouteUpdateStartSegmentIndex = 0;
   bool m_isTrafficRouteUpdate = false;
   bool m_isProcessingTrafficRouteUpdateResult = false;

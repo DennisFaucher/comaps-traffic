@@ -542,6 +542,7 @@ void RoutingManager::OnRebuildRouteReady(Route const & route, RouterResultCode c
 
     if (m_trafficRouteSuggestionCallback != nullptr)
     {
+      ShowTrafficRoutePreview();
       m_trafficRouteSuggestionCallback();
       return;
     }
@@ -680,6 +681,7 @@ void RoutingManager::SetRouterImpl(RouterType type)
 void RoutingManager::RemoveRoute(bool deactivateFollowing)
 {
   ClearPreviewedTurn();
+  HideTrafficRoutePreview();
 
   GetPlatform().RunTask(Platform::Thread::Gui, [this, deactivateFollowing]()
   {
@@ -1341,6 +1343,7 @@ void RoutingManager::BuildRoute(uint32_t timeoutSec)
 void RoutingManager::AcceptSuggestedTrafficRoute()
 {
   CHECK_THREAD_CHECKER(m_threadChecker, ("AcceptSuggestedTrafficRoute"));
+  HideTrafficRoutePreview();
   auto route = m_routingSession.AcceptSuggestedTrafficRoute();
   if (route)
     OnRebuildRouteReady(*route, RouterResultCode::NoError);
@@ -1349,7 +1352,65 @@ void RoutingManager::AcceptSuggestedTrafficRoute()
 void RoutingManager::DeclineSuggestedTrafficRoute()
 {
   CHECK_THREAD_CHECKER(m_threadChecker, ("DeclineSuggestedTrafficRoute"));
+  HideTrafficRoutePreview();
   m_routingSession.DeclineSuggestedTrafficRoute();
+}
+
+void RoutingManager::ShowTrafficRoutePreview()
+{
+  HideTrafficRoutePreview();
+
+  auto const route = m_routingSession.GetSuggestedTrafficRoute();
+  if (!m_drapeEngine || !route)
+    return;
+
+  // The renderer trims every subroute by the distance already driven on the followed route.
+  double const passedDistance = m_routingSession.GetPassedMercatorDistance();
+  auto const subroutesCount = route->GetSubrouteCount();
+  double distance = 0.0;
+  vector<RouteSegment> segments;
+  for (size_t i = route->GetCurrentSubrouteIdx(); i < subroutesCount; ++i)
+  {
+    route->GetSubrouteInfo(i, segments);
+    auto subroute = CreateDrapeSubroute(segments, route->GetSubrouteAttrs(i).GetStart().GetPoint(), distance,
+                                        static_cast<double>(subroutesCount + 1), m_currentRouterType);
+    if (!subroute)
+      continue;
+    subroute->m_baseDistance = passedDistance + distance;
+    distance = segments.back().GetDistFromBeginningMerc();
+    subroute->m_routeType = df::RouteType::Car;
+    // Purple, to stand out from the blue followed route.
+    subroute->AddStyle(df::SubrouteStyle(df::kRouteBicycle, df::kRouteBicycle));
+
+    auto const subrouteId =
+        m_drapeEngine.SafeCallWithResult(&df::DrapeEngine::AddSubroute, df::SubrouteConstPtr(subroute.release()));
+    lock_guard<mutex> lock(m_drapeSubroutesMutex);
+    m_drapePreviewSubroutes.push_back(subrouteId);
+  }
+
+  m2::RectD rect = m_routingSession.GetTrafficRouteSuggestion().m_divergenceRect;
+  if (!rect.IsValid())
+    return;
+  rect.Scale(kRouteScaleMultiplier);
+  // Leave room below for the dialog, which covers the bottom of the screen. The view is north-up.
+  rect.Add(m2::PointD(rect.minX(), rect.minY() - 0.8 * rect.SizeY()));
+  m_drapeEngine.SafeCall(&df::DrapeEngine::StopLocationFollow);
+  m_drapeEngine.SafeCall(&df::DrapeEngine::SetModelViewRect, rect, false /* applyRotation */, -1 /* zoom */,
+                         true /* isAnim */, true /* useVisibleViewport */);
+}
+
+void RoutingManager::HideTrafficRoutePreview()
+{
+  vector<dp::DrapeID> subroutes;
+  {
+    lock_guard<mutex> lock(m_drapeSubroutesMutex);
+    subroutes.swap(m_drapePreviewSubroutes);
+  }
+  for (auto const id : subroutes)
+    m_drapeEngine.SafeCall(&df::DrapeEngine::RemoveSubroute, id, false /* deactivateFollowing */);
+  // The preview moved the camera away from the driver.
+  if (!subroutes.empty() && m_routingSession.IsFollowing())
+    m_delegate.OnRouteFollow(m_currentRouterType);
 }
 
 void RoutingManager::SetUserCurrentPosition(m2::PointD const & position)

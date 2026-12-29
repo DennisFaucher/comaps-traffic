@@ -23,6 +23,12 @@
 
 #include <utility>
 
+#include <algorithm>
+
+#include <map>
+
+#include <set>
+
 namespace
 {
 int constexpr kOnRouteMissedCount = 10;
@@ -58,6 +64,105 @@ bool HasSameRemainingRoute(routing::Route const & currentRoute, routing::Route c
   }
 
   return true;
+}
+
+auto constexpr kMinTrafficRouteCheckInterval = std::chrono::minutes(1);
+
+// A suggestion is worth interrupting the driver if it saves this much time...
+double constexpr kMinTrafficSavingSec = 3 * 60.0;
+// ...or, on shorter trips, this share of the remaining time, but not less than a minute.
+double constexpr kMinTrafficSavingRatio = 0.05;
+double constexpr kMinTrafficSavingFloorSec = 60.0;
+
+std::vector<routing::ReferenceSegment> MakeReferenceSegments(routing::Route const & route, size_t startIdx)
+{
+  auto const & segments = route.GetRouteSegments();
+  std::vector<routing::ReferenceSegment> result;
+  for (size_t i = startIdx; i < segments.size(); ++i)
+  {
+    double const prevSec = i == 0 ? 0.0 : segments[i - 1].GetTimeFromBeginningSec();
+    double const durationSec = segments[i].GetTimeFromBeginningSec() - prevSec;
+    double fraction = 1.0;
+    if (i == startIdx && durationSec > 0.0)
+      fraction = std::clamp(route.GetCurrentTimeToSegmentSec(i) / durationSec, 0.0, 1.0);
+    result.push_back({segments[i].GetSegment(), fraction, fraction * durationSec});
+  }
+  return result;
+}
+
+routing::TrafficRouteSuggestion MakeSuggestion(routing::Route const & currentRoute,
+                                               routing::Route const & newRoute, size_t currentStartIdx)
+{
+  routing::TrafficRouteSuggestion result;
+  result.m_newEtaSec = static_cast<int>(newRoute.GetTotalTimeSec());
+  result.m_savingSec = static_cast<int>(*newRoute.GetReferenceEtaSec() - newRoute.GetTotalTimeSec());
+  result.m_isCurrentRouteBlocked = newRoute.IsReferenceBlocked();
+  result.m_extraDistanceM = newRoute.GetTotalDistanceMeters() - currentRoute.GetCurrentDistanceToEndMeters();
+
+  auto const & currentSegments = currentRoute.GetRouteSegments();
+  auto const & newSegments = newRoute.GetRouteSegments();
+  std::set<routing::Segment> currentSet, newSet;
+  for (size_t i = currentStartIdx; i < currentSegments.size(); ++i)
+    currentSet.insert(currentSegments[i].GetSegment());
+  for (auto const & s : newSegments)
+    newSet.insert(s.GetSegment());
+
+  // Name the road which makes up the longest stretch of the new part of the route.
+  std::map<std::string, double> lengthByRoad;
+  std::string road;
+  double prevDistanceM = 0.0;
+  for (size_t i = 0; i < newSegments.size(); ++i)
+  {
+    auto const & s = newSegments[i];
+    auto const & info = s.GetRoadNameInfo();
+    if (info.HasBasicTextInfo())
+      road = info.m_ref.empty() ? info.m_name : info.m_ref;
+
+    double const lengthM = s.GetDistFromBeginningMeters() - prevDistanceM;
+    prevDistanceM = s.GetDistFromBeginningMeters();
+    if (!s.GetSegment().IsRealSegment() || currentSet.count(s.GetSegment()) != 0)
+      continue;
+
+    result.m_divergenceRect.Add(s.GetJunction().GetPoint());
+    if (i > 0)
+      result.m_divergenceRect.Add(newSegments[i - 1].GetJunction().GetPoint());
+    if (!road.empty())
+      lengthByRoad[road] += lengthM;
+  }
+
+  for (size_t i = currentStartIdx; i < currentSegments.size(); ++i)
+  {
+    auto const & s = currentSegments[i];
+    if (s.GetSegment().IsRealSegment() && newSet.count(s.GetSegment()) == 0)
+      result.m_divergenceRect.Add(s.GetJunction().GetPoint());
+  }
+
+  double longestM = 0.0;
+  for (auto const & [name, lengthM] : lengthByRoad)
+  {
+    if (lengthM > longestM)
+    {
+      longestM = lengthM;
+      result.m_viaRoad = name;
+    }
+  }
+  return result;
+}
+
+bool IsWorthSuggesting(routing::Route const & newRoute)
+{
+  auto const & referenceSec = newRoute.GetReferenceEtaSec();
+  if (!referenceSec)
+    return false;
+
+  double const savingSec = *referenceSec - newRoute.GetTotalTimeSec();
+  if (newRoute.IsReferenceBlocked())
+    return savingSec > 0.0;
+
+  double const minSavingSec = std::min(
+      kMinTrafficSavingSec, std::max(kMinTrafficSavingFloorSec, kMinTrafficSavingRatio * *referenceSec));
+  LOG(LINFO, ("Traffic reroute: saving", savingSec, "sec, required", minSavingSec, "sec"));
+  return savingSec >= minSavingSec;
 }
 }  // namespace
 
@@ -126,9 +231,10 @@ void RoutingSession::RebuildRoute(m2::PointD const & startPoint, ReadyCallback c
     m_isTrafficRouteUpdate = false;
     m_suggestedTrafficRoute.reset();
     SetState(routeRebuildingState);
+    // Counted rebuilds are announced by voice. Background traffic checks are not.
+    ++m_routingRebuildCount;
   }
 
-  ++m_routingRebuildCount;
   auto const & direction =
       m_routingSettings.m_useDirectionForRouteBuilding ? m_positionAccumulator.GetDirection() : m2::PointD::Zero();
 
@@ -161,15 +267,14 @@ void RoutingSession::DoReadyCallback::operator()(std::shared_ptr<Route> const & 
     m_rs.m_isProcessingTrafficRouteUpdateResult = true;
     if (e == RouterResultCode::NoError && m_rs.m_route->IsValid())
     {
-      if (HasSameRemainingRoute(*m_rs.m_route, *route, m_rs.m_trafficRouteUpdateStartSegmentIndex))
+      if (!m_rs.m_trafficRouteSuggestionDeclined &&
+          !HasSameRemainingRoute(*m_rs.m_route, *route, m_rs.m_trafficRouteUpdateStartSegmentIndex) &&
+          IsWorthSuggesting(*route))
       {
-        m_rs.AssignRoute(route, e);
-        m_callback(*m_rs.m_route, e);
-        return;
-      }
-
-      if (!m_rs.m_trafficRouteSuggestionDeclined)
+        m_rs.m_trafficRouteSuggestion =
+            MakeSuggestion(*m_rs.m_route, *route, m_rs.m_trafficRouteUpdateStartSegmentIndex);
         m_rs.m_suggestedTrafficRoute = route;
+      }
     }
 
     m_callback(*m_rs.m_route, e);
@@ -203,9 +308,13 @@ void RoutingSession::RemoveRoute()
 void RoutingSession::RebuildRouteOnTrafficUpdate()
 {
   CHECK_THREAD_CHECKER(m_threadChecker, ());
-  bool const suggestTrafficRoute = m_isFollowing && m_state == SessionState::OnRoute;
+  bool const suggestTrafficRoute = m_isFollowing;
+  auto const now = std::chrono::steady_clock::now();
+  // While following, leaving the route is handled by the regular rerouting. Traffic updates arrive every
+  // few seconds as the map moves, so don't run a route calculation for each of them.
   if (suggestTrafficRoute &&
-      (m_suggestedTrafficRoute || m_isTrafficRouteUpdate || m_trafficRouteSuggestionDeclined))
+      (m_state != SessionState::OnRoute || m_suggestedTrafficRoute || m_isTrafficRouteUpdate ||
+       m_trafficRouteSuggestionDeclined || now - m_lastTrafficRouteCheck < kMinTrafficRouteCheckInterval))
     return;
 
   if (suggestTrafficRoute)
@@ -214,6 +323,7 @@ void RoutingSession::RebuildRouteOnTrafficUpdate()
     if (!currentIter.IsValid())
       return;
     m_trafficRouteUpdateStartSegmentIndex = currentIter.m_ind;
+    m_lastTrafficRouteCheck = now;
   }
 
   m2::PointD startPoint;
@@ -241,6 +351,8 @@ void RoutingSession::RebuildRouteOnTrafficUpdate()
   }
 
   m_isTrafficRouteUpdate = suggestTrafficRoute;
+  if (suggestTrafficRoute)
+    m_router->SetReferenceSegments(MakeReferenceSegments(*m_route, m_trafficRouteUpdateStartSegmentIndex));
   RebuildRoute(startPoint, m_rebuildReadyCallback, nullptr /* needMoreMapsCallback */,
                nullptr /* removeRouteCallback */, RouterDelegate::kNoTimeout, SessionState::RouteRebuilding,
                false /* adjustToPrevRoute */, !suggestTrafficRoute /* setRebuildingState */);
@@ -267,6 +379,24 @@ std::shared_ptr<Route> RoutingSession::AcceptSuggestedTrafficRoute()
   auto route = std::move(m_suggestedTrafficRoute);
   AssignRoute(route, RouterResultCode::NoError);
   return route;
+}
+
+std::shared_ptr<Route> RoutingSession::GetSuggestedTrafficRoute() const
+{
+  CHECK_THREAD_CHECKER(m_threadChecker, ());
+  return m_suggestedTrafficRoute;
+}
+
+TrafficRouteSuggestion const & RoutingSession::GetTrafficRouteSuggestion() const
+{
+  CHECK_THREAD_CHECKER(m_threadChecker, ());
+  return m_trafficRouteSuggestion;
+}
+
+double RoutingSession::GetPassedMercatorDistance() const
+{
+  CHECK_THREAD_CHECKER(m_threadChecker, ());
+  return m_route->GetMercatorDistanceFromBegin();
 }
 
 void RoutingSession::DeclineSuggestedTrafficRoute()

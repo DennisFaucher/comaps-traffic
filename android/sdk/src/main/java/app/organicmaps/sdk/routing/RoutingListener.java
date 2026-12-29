@@ -14,7 +14,9 @@ public interface RoutingListener
   @Keep
   @SuppressWarnings("unused")
   @MainThread
-  default void onTrafficRouteAvailable() {}
+  default void onTrafficRouteAvailable(int savingSeconds, int newEtaSeconds, String distanceDifference,
+                                       boolean isLonger, String viaRoad, boolean isCurrentRouteBlocked)
+  {}
 
   @Keep
   @SuppressWarnings("unused")

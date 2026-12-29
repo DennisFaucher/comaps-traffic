@@ -644,8 +644,15 @@
     <string name="traffic_update_app">Please update CoMaps</string>
     <!-- "traffic" as in "road congestion" -->
     <string name="traffic_data_unavailable">Traffic data is not available</string>
-    <string name="traffic_route_suggestion_title">Alternative route available</string>
-    <string name="traffic_route_suggestion_message">Traffic conditions have changed. Would you like to take the suggested route?</string>
+    <string name="traffic_route_save_time">Save ^1</string>
+    <string name="traffic_route_current_closed">Road closed ahead</string>
+    <string name="traffic_route_via">via %s</string>
+    <string name="traffic_route_longer">%s longer</string>
+    <string name="traffic_route_shorter">%s shorter</string>
+    <string name="traffic_route_arrive">Arrive %s</string>
+    <string name="traffic_route_arrive_instead">Arrive %1$s instead of %2$s</string>
+    <string name="traffic_route_new_in_purple">The new route is shown in purple.</string>
+    <string name="traffic_route_keep_current_countdown">Keep current (%d)</string>
     <string name="traffic_route_take_new">Take new route</string>
     <string name="traffic_route_keep_current">Keep current route</string>
     <string name="traffic_route_review_on_phone">A traffic-based route is available. Review it on your phone.</string>

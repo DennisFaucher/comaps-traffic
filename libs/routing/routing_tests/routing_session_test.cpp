@@ -885,6 +885,60 @@ UNIT_CLASS_TEST(AsyncGuiThreadTestWithRoutingSession, TestFollowRoutePercentTest
   TEST(checkTimedSignal.WaitUntil(steady_clock::now() + kRouteBuildingMaxDuration), ("Route checking timeout."));
 }
 
+// A traffic update re-checks the route in the background. It is not a reroute and must not be announced.
+UNIT_CLASS_TEST(AsyncGuiThreadTestWithRoutingSession, TestTrafficUpdateIsNotAnnouncedAsRerouting)
+{
+  size_t counter = 0;
+  TimedSignal builtSignal;
+  TimedSignal rebuiltSignal;
+  GetPlatform().RunTask(Platform::Thread::Gui, [&builtSignal, &rebuiltSignal, &counter, this]()
+  {
+    InitRoutingSession();
+    Route masterRoute("dummy", kTestRoute.begin(), kTestRoute.end(), 0 /* route id */);
+    FillSubroutesInfo(masterRoute);
+    m_session->SetRouter(make_unique<DummyRouter>(masterRoute, RouterResultCode::NoError, counter), nullptr);
+    m_session->SetRoutingCallbacks([&builtSignal](Route const &, RouterResultCode) { builtSignal.Signal(); },
+                                   [&rebuiltSignal](Route const &, RouterResultCode) { rebuiltSignal.Signal(); },
+                                   nullptr /* needMoreMapsCallback */,
+                                   nullptr /* removeRouteCallback */);
+    m_session->BuildRoute(Checkpoints(kTestRoute.front(), kTestRoute.back()), RouterDelegate::kNoTimeout);
+  });
+  TEST(builtSignal.WaitUntil(steady_clock::now() + kRouteBuildingMaxDuration), ("Route was not built."));
+
+  TimedSignal updatedSignal;
+  GetPlatform().RunTask(Platform::Thread::Gui, [&updatedSignal, this]()
+  {
+    TEST(m_session->EnableFollowMode(), ());
+    m_session->EnableTurnNotifications(true);
+    m_session->SetTurnNotificationsUnits(measurement_utils::Units::Metric);
+    m_session->SetTurnNotificationsLocale("en");
+
+    location::GpsInfo info;
+    info.m_latitude = mercator::YToLat(1.5);
+    info.m_longitude = mercator::XToLon(0.0);
+    info.m_horizontalAccuracy = 2.0;
+    info.m_speed = 10.0;
+    TEST_EQUAL(m_session->OnLocationPositionChanged(info), SessionState::OnRoute, ());
+
+    vector<traffic::TrafficInfo> infos;
+    infos.emplace_back(MwmSet::MwmId(), 0 /* currentDataVersion */);
+    m_session->OnTrafficInfoAdded(std::move(infos));
+    // The update is handled by a task posted to this thread.
+    GetPlatform().RunTask(Platform::Thread::Gui, [&updatedSignal, this]()
+    {
+      vector<string> notifications;
+      m_session->GenerateNotifications(notifications, false /* announceStreets */);
+      for (auto const & text : notifications)
+        TEST_EQUAL(text.find("Recalculating"), string::npos, (text));
+      updatedSignal.Signal();
+    });
+  });
+  TEST(updatedSignal.WaitUntil(steady_clock::now() + kRouteBuildingMaxDuration), ("Traffic update timeout."));
+  // The router uses |counter|, so let the background check finish before returning.
+  TEST(rebuiltSignal.WaitUntil(steady_clock::now() + kRouteBuildingMaxDuration), ("Route was not re-checked."));
+  TEST_EQUAL(counter, 2, ());
+}
+
 UNIT_CLASS_TEST(AsyncGuiThreadTestWithRoutingSession, TestRouteRebuildingError)
 {
   vector<m2::PointD> const kRoute = {{0.0, 0.001}, {0.0, 0.002}, {0.0, 0.003}, {0.0, 0.004}};

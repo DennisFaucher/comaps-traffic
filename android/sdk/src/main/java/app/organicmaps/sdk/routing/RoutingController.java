@@ -55,7 +55,7 @@ public class RoutingController
     default void onResetToPlanningState() {}
     default void onBuiltRoute() {}
     default void onDrivingOptionsWarning() {}
-    default void onTrafficRouteAvailable() {}
+    default void onTrafficRouteAvailable(@NonNull TrafficRouteSuggestion suggestion) {}
 
     default void onCommonBuildError(int lastResultCode, @NonNull String[] lastMissingMaps) {}
     default void onDrivingOptionsBuildError() {}
@@ -85,7 +85,8 @@ public class RoutingController
 
   private boolean mHasContainerSavedState;
   private boolean mContainsCachedResult;
-  private boolean mHasSuggestedTrafficRoute;
+  @Nullable
+  private TrafficRouteSuggestion mSuggestedTrafficRoute;
   private int mLastResultCode;
   private String[] mLastMissingMaps;
   @Nullable
@@ -108,11 +109,13 @@ public class RoutingController
   private final RoutingListener mRoutingListener = new RoutingListener() {
     @MainThread
     @Override
-    public void onTrafficRouteAvailable()
+    public void onTrafficRouteAvailable(int savingSeconds, int newEtaSeconds, String distanceDifference,
+                                        boolean isLonger, String viaRoad, boolean isCurrentRouteBlocked)
     {
-      mHasSuggestedTrafficRoute = true;
+      mSuggestedTrafficRoute = new TrafficRouteSuggestion(savingSeconds, newEtaSeconds, distanceDifference, isLonger,
+                                                          viaRoad, isCurrentRouteBlocked);
       if (mContainer != null)
-        mContainer.onTrafficRouteAvailable();
+        mContainer.onTrafficRouteAvailable(mSuggestedTrafficRoute);
     }
 
     @MainThread
@@ -311,25 +314,25 @@ public class RoutingController
   {
     mContainer = container;
     mContainer.onTurnPreviewChanged(mIsPreviewingTurn, mPreviewedTurnSegmentIndex);
-    if (mHasSuggestedTrafficRoute)
-      mContainer.onTrafficRouteAvailable();
+    if (mSuggestedTrafficRoute != null)
+      mContainer.onTrafficRouteAvailable(mSuggestedTrafficRoute);
   }
 
   public void acceptSuggestedTrafficRoute()
   {
-    if (!mHasSuggestedTrafficRoute)
+    if (mSuggestedTrafficRoute == null)
       return;
 
-    mHasSuggestedTrafficRoute = false;
+    mSuggestedTrafficRoute = null;
     Framework.nativeAcceptSuggestedTrafficRoute();
   }
 
   public void declineSuggestedTrafficRoute()
   {
-    if (!mHasSuggestedTrafficRoute)
+    if (mSuggestedTrafficRoute == null)
       return;
 
-    mHasSuggestedTrafficRoute = false;
+    mSuggestedTrafficRoute = null;
     Framework.nativeDeclineSuggestedTrafficRoute();
   }
 
@@ -380,8 +383,7 @@ public class RoutingController
 
   private void build()
   {
-    if (mHasSuggestedTrafficRoute)
-      declineSuggestedTrafficRoute();
+    declineSuggestedTrafficRoute();
 
     Framework.nativeRemoveRoute();
     mCachedRoutingInfo = null;
@@ -554,7 +556,7 @@ public class RoutingController
   {
     Logger.d(TAG, "cancelInternal");
 
-    mHasSuggestedTrafficRoute = false;
+    mSuggestedTrafficRoute = null;
     mWaitingPoiPickType = null;
 
     setBuildState(BuildState.NONE);

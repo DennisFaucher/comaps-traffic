@@ -161,6 +161,10 @@ public:
   void BuildRoute(uint32_t timeoutSec = routing::RouterDelegate::kNoTimeout);
   void AcceptSuggestedTrafficRoute();
   void DeclineSuggestedTrafficRoute();
+  routing::TrafficRouteSuggestion const & GetTrafficRouteSuggestion() const
+  {
+    return m_routingSession.GetTrafficRouteSuggestion();
+  }
   void SetUserCurrentPosition(m2::PointD const & position);
   void ResetRoutingSession()
   {
@@ -438,7 +442,12 @@ private:
   BookmarkManager * m_bmManager = nullptr;
   extrapolation::Extrapolator m_extrapolator;
 
+  /// Draws the suggested route over the followed one and zooms to where they differ.
+  void ShowTrafficRoutePreview();
+  void HideTrafficRoutePreview();
+
   std::vector<dp::DrapeID> m_drapeSubroutes;
+  std::vector<dp::DrapeID> m_drapePreviewSubroutes;
   mutable std::mutex m_drapeSubroutesMutex;
 
   std::unique_ptr<location::GpsInfo> m_gpsInfoCache;

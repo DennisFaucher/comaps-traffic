@@ -636,6 +636,32 @@ RouterResultCode IndexRouter::DoCalculateRoute(Checkpoints const & checkpoints, 
   if (redressResult != RouterResultCode::NoError)
     return redressResult;
 
+  // Time the previously followed route with the same traffic as the new one, so that they can be compared.
+  auto const & reference = route.GetReferenceSegments();
+  if (!reference.empty() && !m_guides.IsActive())
+  {
+    double etaSec = 0.0;
+    bool isBlocked = false;
+    for (size_t j = 0; j < reference.size(); ++j)
+    {
+      Segment const & segment = reference[j].m_segment;
+      if (!segment.IsRealSegment())
+      {
+        etaSec += reference[j].m_oldDurationSec;
+        continue;
+      }
+
+      if (m_trafficStash && m_trafficStash->GetSpeedGroup(segment) == traffic::SpeedGroup::TempBlock)
+        isBlocked = true;
+
+      bool const hasRealPrev = j > 0 && reference[j - 1].m_segment.IsRealSegment();
+      double const segmentEtaSec = hasRealPrev ? starter->CalculateETA(reference[j - 1].m_segment, segment)
+                                               : starter->CalculateETAWithoutPenalty(segment);
+      etaSec += reference[j].m_fraction * segmentEtaSec;
+    }
+    route.SetReferenceEta(etaSec, isBlocked);
+  }
+
   LOG(LINFO, ("Route length:", route.GetTotalDistanceMeters(), "meters. ETA:", route.GetTotalTimeSec(), "seconds."));
 
   m_lastRoute = make_unique<SegmentedRoute>(checkpoints.GetStart(), checkpoints.GetFinish(), route.GetSubroutes());

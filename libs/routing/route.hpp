@@ -59,6 +59,14 @@ SubrouteUid constexpr kInvalidSubrouteId = std::numeric_limits<uint64_t>::max();
  * length and travel time of the segment itself. For the last segment, distance and time are the
  * length and travel time of the entore route, and the junction is the finish point.
  */
+/// A segment of the route being followed, sent to the router to be re-timed with the latest traffic.
+struct ReferenceSegment
+{
+  Segment m_segment;
+  double m_fraction = 1.0;        // Part of the segment which is still ahead.
+  double m_oldDurationSec = 0.0;  // Used when the segment can't be re-timed (fake segments).
+};
+
 class RouteSegment final
 {
 public:
@@ -430,6 +438,18 @@ public:
     m_poly.SetNextCheckpointIndex(m_subrouteAttrs[m_currentSubrouteIdx].GetEndSegmentIdx());
   }
 
+  void SetReferenceSegments(std::vector<ReferenceSegment> && segments) { m_referenceSegments = std::move(segments); }
+  std::vector<ReferenceSegment> const & GetReferenceSegments() const { return m_referenceSegments; }
+
+  /// Time to drive the reference segments with the traffic used to build this route.
+  void SetReferenceEta(double etaSec, bool isBlocked)
+  {
+    m_referenceEtaSec = etaSec;
+    m_isReferenceBlocked = isBlocked;
+  }
+  std::optional<double> const & GetReferenceEtaSec() const { return m_referenceEtaSec; }
+  bool IsReferenceBlocked() const { return m_isReferenceBlocked; }
+
   /// \returns estimated time for the whole route.
   double GetTotalTimeSec() const;
 
@@ -582,6 +602,10 @@ private:
   std::string m_name;
 
   FollowedPolyline m_poly;
+
+  std::vector<ReferenceSegment> m_referenceSegments;
+  std::optional<double> m_referenceEtaSec;
+  bool m_isReferenceBlocked = false;
 
   std::vector<RouteSegment> m_routeSegments;
   std::vector<size_t> m_stepSegIdxs;

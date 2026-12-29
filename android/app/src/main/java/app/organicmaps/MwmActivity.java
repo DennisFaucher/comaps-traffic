@@ -19,6 +19,7 @@ import android.app.Activity;
 import android.app.Dialog;
 import android.app.PendingIntent;
 import android.content.Context;
+import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
@@ -27,13 +28,16 @@ import android.location.Location;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.CountDownTimer;
 import android.text.TextUtils;
+import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
 import android.widget.Toast;
+
 import androidx.activity.result.ActivityResult;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.IntentSenderRequest;
@@ -43,6 +47,7 @@ import androidx.annotation.Keep;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.UiThread;
+import androidx.appcompat.app.AlertDialog;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 import androidx.core.view.ViewCompat;
@@ -52,6 +57,7 @@ import androidx.fragment.app.FragmentManager;
 import androidx.fragment.app.FragmentTransaction;
 import androidx.lifecycle.ViewModelProvider;
 import androidx.preference.PreferenceManager;
+
 import app.organicmaps.api.Const;
 import app.organicmaps.backup.PeriodicBackupRunner;
 import app.organicmaps.base.BaseMwmFragmentActivity;
@@ -109,6 +115,7 @@ import app.organicmaps.sdk.routing.RouteMarkType;
 import app.organicmaps.sdk.routing.RoutingController;
 import app.organicmaps.sdk.routing.RoutingInfo;
 import app.organicmaps.sdk.routing.RoutingOptions;
+import app.organicmaps.sdk.routing.TrafficRouteSuggestion;
 import app.organicmaps.sdk.search.SearchEngine;
 import app.organicmaps.sdk.settings.RoadType;
 import app.organicmaps.sdk.settings.UnitLocale;
@@ -134,10 +141,14 @@ import app.organicmaps.widget.StackedButtonsDialog;
 import app.organicmaps.widget.menu.MainMenu;
 import app.organicmaps.widget.placepage.PlacePageController;
 import app.organicmaps.widget.placepage.PlacePageViewModel;
+
 import com.google.android.material.appbar.MaterialToolbar;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.floatingactionbutton.FloatingActionButton;
+
 import java.util.ArrayList;
+import java.util.Date;
+import java.util.List;
 import java.util.Objects;
 
 public class MwmActivity extends BaseMwmFragmentActivity
@@ -221,6 +232,8 @@ public class MwmActivity extends BaseMwmFragmentActivity
 
   @Nullable
   private Dialog mAlertDialog;
+
+  private static final long TRAFFIC_ROUTE_DIALOG_TIMEOUT_MS = 15_000;
 
   @Nullable
   private Dialog mTrafficRouteDialog;
@@ -1836,25 +1849,95 @@ public class MwmActivity extends BaseMwmFragmentActivity
   }
 
   @Override
-  public void onTrafficRouteAvailable()
+  public void onTrafficRouteAvailable(@NonNull TrafficRouteSuggestion suggestion)
   {
     if (isFinishing() || isDestroyed() || (mTrafficRouteDialog != null && mTrafficRouteDialog.isShowing()))
       return;
 
-    RoutingController routingController = RoutingController.get();
-    mTrafficRouteDialog = new MaterialAlertDialogBuilder(this)
-        .setTitle(R.string.traffic_route_suggestion_title)
-        .setMessage(R.string.traffic_route_suggestion_message)
-        .setPositiveButton(R.string.traffic_route_take_new,
-                           (dialog, which) -> routingController.acceptSuggestedTrafficRoute())
-        .setNegativeButton(R.string.traffic_route_keep_current,
-                           (dialog, which) -> routingController.declineSuggestedTrafficRoute())
-        .setOnCancelListener(dialog -> routingController.declineSuggestedTrafficRoute())
-        .setOnDismissListener(dialog -> {
-          if (mTrafficRouteDialog == dialog)
-            mTrafficRouteDialog = null;
-        })
-        .show();
+    final RoutingController routingController = RoutingController.get();
+    final AlertDialog dialog =
+        new MaterialAlertDialogBuilder(this)
+            .setTitle(getTrafficRouteTitle(suggestion))
+            .setMessage(getTrafficRouteMessage(suggestion))
+            .setPositiveButton(R.string.traffic_route_take_new,
+                               (d, which) -> routingController.acceptSuggestedTrafficRoute())
+            .setNegativeButton(R.string.traffic_route_keep_current,
+                               (d, which) -> routingController.declineSuggestedTrafficRoute())
+            .setOnCancelListener(d -> routingController.declineSuggestedTrafficRoute())
+            .create();
+    // A stray touch on the map must not answer for the driver.
+    dialog.setCanceledOnTouchOutside(false);
+
+    // Stay at the bottom without dimming, so that both routes remain visible above.
+    final Window window = dialog.getWindow();
+    if (window != null)
+    {
+      window.setGravity(Gravity.BOTTOM);
+      window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+    }
+
+    // Without an answer the current route is kept.
+    final CountDownTimer timer = new CountDownTimer(TRAFFIC_ROUTE_DIALOG_TIMEOUT_MS, 1000) {
+      @Override
+      public void onTick(long millisUntilFinished)
+      {
+        dialog.getButton(DialogInterface.BUTTON_NEGATIVE)
+            .setText(getString(R.string.traffic_route_keep_current_countdown,
+                               (int) Math.ceil(millisUntilFinished / 1000.0)));
+      }
+
+      @Override
+      public void onFinish()
+      {
+        dialog.cancel();
+      }
+    };
+    dialog.setOnDismissListener(d -> {
+      timer.cancel();
+      if (mTrafficRouteDialog == dialog)
+        mTrafficRouteDialog = null;
+    });
+
+    mTrafficRouteDialog = dialog;
+    dialog.show();
+    timer.start();
+  }
+
+  @NonNull
+  private CharSequence getTrafficRouteTitle(@NonNull TrafficRouteSuggestion suggestion)
+  {
+    if (suggestion.isCurrentRouteBlocked)
+      return getString(R.string.traffic_route_current_closed);
+
+    return TextUtils.expandTemplate(
+        getText(R.string.traffic_route_save_time),
+        Utils.formatRoutingTime(this, suggestion.savingSeconds, R.dimen.text_size_body_2));
+  }
+
+  @NonNull
+  private String getTrafficRouteMessage(@NonNull TrafficRouteSuggestion suggestion)
+  {
+    final List<String> details = new ArrayList<>();
+    if (!suggestion.viaRoad.isEmpty())
+      details.add(getString(R.string.traffic_route_via, suggestion.viaRoad));
+    if (!suggestion.distanceDifference.isEmpty())
+      details.add(getString(suggestion.isLonger ? R.string.traffic_route_longer : R.string.traffic_route_shorter,
+                            suggestion.distanceDifference));
+
+    final java.text.DateFormat timeFormat = android.text.format.DateFormat.getTimeFormat(this);
+    final long newArrivalMs = System.currentTimeMillis() + suggestion.newEtaSeconds * 1000L;
+    final String newArrival = timeFormat.format(new Date(newArrivalMs));
+    final String arrival =
+        suggestion.isCurrentRouteBlocked
+            ? getString(R.string.traffic_route_arrive, newArrival)
+            : getString(R.string.traffic_route_arrive_instead, newArrival,
+                        timeFormat.format(new Date(newArrivalMs + suggestion.savingSeconds * 1000L)));
+
+    final StringBuilder message = new StringBuilder();
+    if (!details.isEmpty())
+      message.append(TextUtils.join(" · ", details)).append('\n');
+    message.append(arrival).append('\n').append(getString(R.string.traffic_route_new_in_purple));
+    return message.toString();
   }
 
   @Override

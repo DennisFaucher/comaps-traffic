@@ -34,6 +34,7 @@ import app.organicmaps.sdk.location.LocationHelper;
 import app.organicmaps.sdk.location.LocationListener;
 import app.organicmaps.sdk.routing.JunctionInfo;
 import app.organicmaps.sdk.routing.RoutingController;
+import app.organicmaps.sdk.routing.TrafficRouteSuggestion;
 import app.organicmaps.sdk.routing.RoutingInfo;
 import app.organicmaps.sdk.sound.TtsPlayer;
 import app.organicmaps.sdk.util.LocationUtils;
@@ -95,7 +96,7 @@ public class NavigationScreen extends BaseMapScreen implements RoutingController
   }
 
   @Override
-  public void onTrafficRouteAvailable()
+  public void onTrafficRouteAvailable(@NonNull TrafficRouteSuggestion suggestion)
   {
     CarToast.makeText(getCarContext(), R.string.traffic_route_review_on_phone, CarToast.LENGTH_LONG).show();
   }

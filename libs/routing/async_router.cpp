@@ -193,6 +193,12 @@ void AsyncRouter::CalculateRoute(Checkpoints const & checkpoints, m2::PointD con
   m_threadCondVar.notify_one();
 }
 
+void AsyncRouter::SetReferenceSegments(std::vector<ReferenceSegment> && segments)
+{
+  unique_lock ul(m_guard);
+  m_referenceSegments = std::move(segments);
+}
+
 void AsyncRouter::SetGuidesTracks(GuidesTracks && guides)
 {
   unique_lock ul(m_guard);
@@ -287,6 +293,7 @@ void AsyncRouter::CalculateRoute()
   std::shared_ptr<IRouter> router;
   uint64_t routeId = 0;
   std::string routerName;
+  std::vector<ReferenceSegment> referenceSegments;
 
   {
     unique_lock ul(m_guard);
@@ -310,9 +317,12 @@ void AsyncRouter::CalculateRoute()
     routerName = router->GetName();
     router->SetGuides(std::move(m_guides));
     m_guides.clear();
+    referenceSegments = std::move(m_referenceSegments);
+    m_referenceSegments.clear();
   }
 
   auto route = std::make_shared<Route>(router->GetName(), routeId);
+  route->SetReferenceSegments(std::move(referenceSegments));
   RouterResultCode code = RouterResultCode::NoError;
 
   base::Timer timer;

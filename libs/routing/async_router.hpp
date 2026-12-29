@@ -3,6 +3,7 @@
 #include "routing/absent_regions_finder.hpp"
 #include "routing/checkpoints.hpp"
 #include "routing/router.hpp"
+#include "routing/route.hpp"
 #include "routing/router_delegate.hpp"
 #include "routing/routing_callbacks.hpp"
 
@@ -55,6 +56,8 @@ public:
                       uint32_t timeoutSec = RouterDelegate::kNoTimeout);
 
   void SetGuidesTracks(GuidesTracks && guides);
+  /// Segments to re-time during the next route calculation.
+  void SetReferenceSegments(std::vector<ReferenceSegment> && segments);
   /// Interrupt routing and clear buffers
   void ClearState();
 
@@ -123,6 +126,7 @@ private:
   bool m_clearState = false;
   Checkpoints m_checkpoints;
   GuidesTracks m_guides;
+  std::vector<ReferenceSegment> m_referenceSegments;
 
   m2::PointD m_startDirection = m2::PointD::Zero();
   bool m_adjustToPrevRoute = false;

@@ -36,6 +36,7 @@
 
 #include "geometry/angles.hpp"
 #include "geometry/distance_on_sphere.hpp"
+#include "platform/distance.hpp"
 #include "geometry/mercator.hpp"
 #include "geometry/point_with_altitude.hpp"
 
@@ -910,13 +911,23 @@ void CallRoutingListener(shared_ptr<jobject> listener, int errorCode, storage::C
                       jni::TScopedLocalObjectArrayRef(env, jni::ToJavaStringArray(env, absentMaps)).get());
 }
 
-void CallTrafficRouteSuggestionListener(shared_ptr<jobject> listener)
+void CallTrafficRouteSuggestionListener(shared_ptr<jobject> listener,
+                                        routing::TrafficRouteSuggestion const & suggestion)
 {
   JNIEnv * env = jni::GetEnv();
-  jmethodID const method = jni::GetMethodID(env, *listener, "onTrafficRouteAvailable", "()V");
+  jmethodID const method = jni::GetMethodID(env, *listener, "onTrafficRouteAvailable",
+                                            "(IILjava/lang/String;ZLjava/lang/String;Z)V");
   ASSERT(method, ());
 
-  env->CallVoidMethod(*listener, method);
+  auto const distance = platform::Distance::CreateFormatted(std::abs(suggestion.m_extraDistanceM)).ToString();
+  // Differences under 100 m are not worth mentioning.
+  jni::TScopedLocalRef const extraDistance(
+      env, jni::ToJavaString(env, std::abs(suggestion.m_extraDistanceM) < 100 ? std::string() : distance));
+  jni::TScopedLocalRef const viaRoad(env, jni::ToJavaString(env, suggestion.m_viaRoad));
+  env->CallVoidMethod(*listener, method, static_cast<jint>(suggestion.m_savingSec),
+                      static_cast<jint>(suggestion.m_newEtaSec), extraDistance.get(),
+                      static_cast<jboolean>(suggestion.m_extraDistanceM > 0), viaRoad.get(),
+                      static_cast<jboolean>(suggestion.m_isCurrentRouteBlocked));
 }
 
 void CallTurnPreviewChangedListener(shared_ptr<jobject> listener, bool isPreviewing, uint32_t segmentIndex)
@@ -1559,7 +1570,8 @@ JNIEXPORT void JNICALL Java_app_organicmaps_sdk_Framework_nativeSetRoutingListen
   auto & rm = frm()->GetRoutingManager();
   rm.SetRouteBuildingListener([rf](routing::RouterResultCode e, storage::CountriesSet const & countries)
   { CallRoutingListener(rf, static_cast<int>(e), countries); });
-  rm.SetTrafficRouteSuggestionListener([rf]() { CallTrafficRouteSuggestionListener(rf); });
+  rm.SetTrafficRouteSuggestionListener(
+      [rf]() { CallTrafficRouteSuggestionListener(rf, frm()->GetRoutingManager().GetTrafficRouteSuggestion()); });
   rm.SetPreviewedTurnChangedCallback([rf](bool isPreviewing, uint32_t segmentIndex)
   { CallTurnPreviewChangedListener(rf, isPreviewing, segmentIndex); });
 }
